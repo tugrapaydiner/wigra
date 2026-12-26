@@ -84,6 +84,16 @@ def summary(rows, runner):
                     result["mean_" + key] = np.mean(
                         [r[key] for r in rows], axis=0
                     ).tolist()
+    elif runner == "robustness":
+        result.update(
+            probes=sum(r["probes"] for r in rows),
+            max_read_error=max(r["roundoff"] for r in rows),
+            max_change=max(r["max_change"] for r in rows),
+            **{
+                k: float(np.mean([r[k] / r["probes"] for r in rows]))
+                for k in ("hits", "center", "safe_10", "safe_20", "survived")
+            },
+        )
     elif runner == "risk":
         fields = ("free", "pool", "occupied", "widths", "policy", "observed")
         result.update(
@@ -473,6 +483,13 @@ def analyze(directory, names):
                 for i, m in enumerate(("wigra4", "wigra8", "capped4"))
             },
         }
+    if {"stream_primary", "robustness"} <= tables.keys():
+        for key, row in tables["robustness"].items():
+            other = tables["stream_primary"][key]
+            require(
+                row["hits"] == other["hits"] and row["probes"] == other["probes"],
+                "different original retrieval scores",
+            )
     if {"bolt_pg", "bolt_replica"} <= tables.keys():
         extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:

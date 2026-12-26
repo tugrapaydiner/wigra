@@ -391,6 +391,29 @@ python -m bench.evidence "$OUT" risk --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/risk.json" stream_primary risk
 ```
 
+### Adversarial query changes
+
+The [query analysis](THEORY.md#adversarial-queries-and-label-recall) uses
+the same addresses as the first 32 primary stream seeds. It changes only
+the queries, allowing a perturbation of norm at most 0.20 before
+normalization. The native replay uses a separate perturbation for each
+method. It also checks each method's original hit count against the
+unmodified stream.
+
+The numerical tables separate strict correctness in the real arithmetic
+model at radii 0.10 and 0.20 from survival of the center and an explicit
+perturbation in native arithmetic. The linear rule uses distances to class
+boundaries. Cache comparisons cover integer Hamming distance and continuous
+softmax reads with identical sign codes. Their sufficient conditions can
+underestimate worst-case accuracy. A successful replay on one perturbation
+does not establish robustness to all perturbations.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" robustness
+python -m bench.evidence "$OUT" robustness --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/robustness.json" stream_primary robustness
+```
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

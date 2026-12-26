@@ -809,6 +809,109 @@ count. Total update work is $O((R+H)(d_k+d_v)+H\log H)$, with no term
 depending on context length. The additional working arrays use
 $O(H+d_k+d_v)$ space. The carried state format is unchanged.
 
+## Adversarial queries and label recall
+
+A rank bound on squared error does not by itself bound the number of
+correct classifications. For $n\geq 3$ orthogonal addresses and matching
+one-hot labels, the matrix $M_{ij}=\cos(2\pi(i-j)/n)$ reads every label
+correctly. The sine and cosine addition rule gives rank two. Yet the
+optimal rank-two squared error against the identity is $n-2$ in total.
+
+A nonzero robustness radius changes the problem. Use the same read
+matrix for all possible queries at a given time. Perturb a unit address
+$u$ to $(u+z)/\lVert u+z\rVert$ with $\lVert z\rVert\leq\epsilon<1$.
+The class score of word $v_c$ is the query's inner product with $Mv_c$.
+Ties use a fixed order.
+
+**Proposition 7.** If $n\geq 2$ orthonormal addresses with distinct
+labels are classified correctly for every allowed perturbation,
+$\operatorname{rank}(M)>2(n-1)\epsilon^2$.
+
+*Proof.* Project into the column space of $M$ with orthogonal projector
+$P$. Every pair of projected centers must be more than $2\epsilon$ apart.
+Otherwise each can move to the same midpoint in that subspace using a
+feasible perturbation. Subsequent normalization scales each score vector
+by a positive factor, so both classifications are identical. But
+
+$$
+\sum_{i<j}\lVert P(u_i-u_j)\rVert^2
+=n\sum_i\lVert Pu_i\rVert^2-\left\lVert P\sum_i u_i\right\rVert^2
+\le n\operatorname{rank}(M).
+$$
+
+Comparing with the strict lower bound on all pairwise distances proves
+the claim. For one-hot addresses and labels, centering the identity by
+subtracting the all-ones matrix divided by $n$ gives rank $n-1$ and
+works for every $\epsilon<1/\sqrt{2}$. ∎
+
+For an incoming rank $r$ the current read uses $M=AS+kv^\top$, which
+can have rank $r+1$. The proposition applies to this expanded matrix.
+It requires orthonormal addresses and distinct labels. The general
+measurements below use the actual vocabulary and addresses.
+
+### A per-query bound and a replayable perturbation
+
+The [robustness evaluation](bench/robustness.py) takes the same sampled
+address and gold class as the original stream. It changes only the
+query. Every included policy carries the same state for any sequence
+of query changes, since its writes and admissions are query independent.
+The evaluator may inspect the correct label. The policy receives only the
+resulting numeric query and the usual write inputs.
+
+For the linear read, put $a_c=M(v_y-v_c)$ for the correct class $y$.
+The largest open ball of strict correctness at a correctly classified
+center has radius
+
+$$
+\rho=\min_{c\ne y}\frac{u^\top a_c}{\lVert a_c\rVert}.
+$$
+
+A zero normal precludes strict correctness. Cauchy–Schwarz bounds the
+change in each score gap by $\epsilon\lVert a_c\rVert$. Moving directly
+against the closest normal attains this bound for that competitor.
+
+For the Hamming cache, locate the entry with the center's exact sign
+code. It is present because the 143 retained writes per head exceed the
+longest probe lag. Upserts keep the latest code, and the new write
+participates before eviction. If its decoded label is incorrect, the
+center already fails. Otherwise, a wrong entry at Hamming distance $d$
+must overtake the match to cause an error. Flipping one differing bit
+closes two units of distance. A newer entry needs $\lceil d/2\rceil$
+flips, an older one needs $\lfloor d/2\rfloor+1$. The infimum squared
+cost is the sum of the corresponding smallest $u_j^2$ on differing
+coordinates. A distance to a sign boundary is an infimum because zero
+is assigned a particular sign. Take the cheapest such challenge. It
+may still lose to another correct label, giving a conservative bound.
+
+For continuous softmax reads on the same sign codes, let $k_i$ be the
+unit keys, $w_i$ the decoded values and $a$ the matching entry. The new
+write uses its full input values. Put
+$m_i=\min_{c\ne y} w_i^\top(v_y-v_c)$ and $b_i=\max(0,-m_i)$.
+A sufficient condition for strict correctness over the whole ball is
+
+$$
+m_a>\sum_{i\ne a} b_i \exp(24 H_\epsilon(k_i-k_a)).
+$$
+
+Divide the score difference by the positive attention weight of $a$.
+Each other term is bounded below by the negative of its worst possible
+contribution on the right. Here $H_\epsilon(v)$ is the maximum inner
+product with $v$ over unit queries at angle at most $\arcsin\epsilon$
+from $u$. With $t=u^\top v$ and $s=\sqrt{1-\epsilon^2}$, this is
+$\lVert v\rVert$ if $t\geq s\lVert v\rVert$, and
+$st+\epsilon\lVert v-tu\rVert$ otherwise. This follows by resolving
+the maximizing vector into axial and perpendicular components. Try the
+maximizing direction for the largest adverse term.
+
+The tables give sufficient counts at radii 0.10 and 0.20 in the real
+arithmetic model of the decoded arrays. The check leaves a slack of
+$10^{-6}$ in distance or softmax score margin. These counts do not
+certify floating-point operations. A separate native execution counts
+cases that survive both the center and one feasible perturbation of
+size at most 0.20. This is an empirical upper bound on accuracy against
+the worst allowable query for that execution. Finite precision, exact
+ties and additional correct entries can separate the two counts.
+
 ## One-action evaluation after packing
 
 For a saturated pool on a frozen trajectory, compare the selected action

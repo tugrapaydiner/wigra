@@ -35,6 +35,7 @@ BOLT = {
 # CSV fields retained after removing concurrent-run durations. Each suite
 # fixes its remaining settings in protocol.json.
 FIELDS = {
+    "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
     "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
     "oracle": "seed case decisions transfers spearman wigra_cost wigra_future stay_cost stay_future oracle_cost oracle_future",
@@ -65,7 +66,7 @@ def dimensions(spec):
     runner, opts = spec["runner"], spec["args"]
     methods = opts.get("methods", [opts.get("method", "")])
     strata = [""]
-    if runner in ("streams", "oracle", "risk"):
+    if runner in ("streams", "oracle", "risk", "robustness"):
         units = range(opts["first"], opts["first"] + opts["count"])
         strata = CASES
     elif runner == "timing":
@@ -272,6 +273,22 @@ def validate(row, runner, opts):
         require(
             row["error_sum"] >= 0 and abs(row["cosine_sum"]) <= row["probes"] + 1e-3,
             "invalid stream error",
+        )
+    elif runner == "robustness":
+        require(
+            0 <= row["hits"] <= row["probes"] <= 3968 and row["probes"] > 0,
+            "retrieval count",
+        )
+        require(
+            all(
+                0 <= row["safe_20"] <= row[col] <= row["center"] <= row["probes"]
+                for col in ("safe_10", "survived")
+            ),
+            "invalid robustness counts",
+        )
+        require(
+            0 <= row["roundoff"] <= 2e-5 and 0 <= row["max_change"] <= 0.20,
+            "invalid perturbation or read discrepancy",
         )
     elif runner == "risk":
         require(row["budget"] == 2304 and 0 < row["probes"] <= 3968, "probe budget")

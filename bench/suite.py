@@ -13,6 +13,7 @@ RUNNERS = {
     "streams",
     "oracle",
     "risk",
+    "robustness",
     "recurrent",
     "forecast",
     "replay",
@@ -126,6 +127,14 @@ def catalog():
             "methods": ["wigra4", "fixed4", "wigra8", "fixed8", "spectral8"],
         },
     }
+    experiments["robustness"] = {
+        "runner": "robustness",
+        "args": {
+            "first": experiments["stream_primary"]["args"]["first"],
+            "count": 32,
+            "methods": ["wigra4", "fixed4", "wigra8", "fixed8", "hamming1", "sign1"],
+        },
+    }
     return experiments
 
 
@@ -134,7 +143,7 @@ def command(spec, data, destination):
     if runner not in RUNNERS:
         raise ValueError("unknown experiment")
     args = [sys.executable, "-m", "bench." + runner]
-    if runner not in ("streams", "oracle", "risk"):
+    if runner not in ("streams", "oracle", "risk", "robustness"):
         args.append(str(data))
     args.append(str(destination))
     for name, value in spec["args"].items():
