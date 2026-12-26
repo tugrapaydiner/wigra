@@ -82,6 +82,9 @@ left scaling to realize the bound. This argument uses no future tokens. ∎
 It is a bound on a single action, conditional on the current state and metric.
 A spectral policy rolling forward on its own states need not bound another
 policy's recall. It also need not fit the same arithmetic budget.
+During startup the oracle can use the attained floors before the write.
+This relaxes both the admission priority and the limit on donations,
+so its feasible set contains every allowable transfer.
 
 ## Linear work in the size of the factors
 
@@ -105,22 +108,37 @@ This gives three nested actions per head.
    rotated factors, paying another $m=\min_j b_j'^\top C b_j'$.
 
 If there is no innovation, permit a single donation. For an empty incumbent
-span only the new column can be removed. Respect floors and caps throughout.
+span only the new column can be removed. For target floor $f$ and incoming
+width $r$, the protected minimum is $\min(f,r)$. An innovation below
+the target has priority over ordinary requests. First maximize the number
+of such admissions, then minimize the loss. Every head that has reached
+its floor keeps at least that many units.
 
-**Proposition 2.** The least expensive feasible marginal removals minimize
-total forecast loss within this action set.
+This distinction matters during startup. With four heads, a floor of four
+and a pool of sixteen, one active head can initially use the entire pool.
+If three others first write together, that head can donate at most one
+unit. Admit one request and defer the other two. The current read in
+all heads still sees the untruncated update.
+
+**Proposition 2.** Sort removals by admission priority, then by their
+marginal loss. Taking the first feasible removals until the pool fits
+solves the two objectives above within this action set.
 
 *Proof.* Errors for directions removed in sequence are orthogonal on the
 value side, so their weighted squared norms add. Each untouched column cost
 is at least $\ell$, since its two-dimensional minimum cannot exceed its own
 diagonal. The retained rotated column costs the larger eigenvalue, also at
 least $\ell$. Thus $m\geq\ell$. Apply mandatory removals above the cap and
-then take the cheapest remaining removals until the pool fits. Ties preserve
-the order within a head. The nondecreasing marginal costs give the same
-exchange argument as in Proposition 1. The previous allocation itself is
-feasible, so a solution exists when starting within the limits. ∎
+then consider ordinary removals before any that would defer an admission
+below the floor. A head below the floor has at most one removable unit.
+Thus this priority order respects nesting. Ties preserve the order within
+a head. The nondecreasing costs within each tier give the same exchange
+argument as in Proposition 1. Reverting every innovation to its incoming
+width is feasible. An admission below the floor is deferred only when
+all ordinary removals are insufficient. This leaves every feasible
+decision under immediate admission unchanged. ∎
 
-There are at most $2H$ offers. A total order on (cost, head, removal
+There are at most $2H$ offers. A total order on (priority tier, cost, head, removal
 index) makes partial selection unambiguous even at ties. The native
 implementation uses `nth_element` for an average of $O(H)$ comparisons.
 With diagonal weights the expected work per token is
@@ -172,6 +190,84 @@ break orthogonality, in which case the plane costs are estimates. Neither
 proposition gives an end-to-end guarantee under changed downstream inputs,
 nonlinear normalization or an adversarial query shift. A query can be chosen
 along a discarded direction even when its forecast weight was negligible.
+
+### The cost of a hidden next query
+
+A causal decision and a hindsight decision can have very different risks.
+Fix the incoming factors and legal actions $\mathcal A$ including any
+packing. Let $D_h(a)$ be the actual matrix error of action $a$. Let
+$G_h$ be the future open-loop read Gramian and $C_h=\mathbb E[G_h
+\mid\mathcal F_t]$. Write $L_G(a)=\sum_h\operatorname{tr}(D_h(a)^\top
+G_hD_h(a))$. Then
+
+$$
+\mathbb E[\min_{a\in\mathcal A} L_G(a)\mid\mathcal F_t]
+\ \le\ \min_{a\in\mathcal A} L_C(a)
+\ \le\ \mathbb E[L_G(\pi_t)\mid\mathcal F_t].
+$$
+
+For the left inequality, the realized minimum is at most the loss of
+each fixed action. For the right, a causal policy $\pi_t$ randomizes over
+actions independently of future inputs given its information. Its
+conditional risk is a convex combination of their forecast losses.
+The middle expression is attainable on a finite menu by minimizing the
+conditional mean. If that mean is estimated, the right inequality still
+holds for the true conditional oracle. A fitted policy need not attain it.
+
+**Sharp separation.** Consider one $N\times N$ head and a rank cap
+$0<R<N$. Start with an exactly represented rank-$R$ diagonal state with
+ones in its first $R$ positions. Write $k=v=e_{R+1}$ with
+$\alpha=\beta=1$. The candidate now has $R+1$ unit singular values.
+The next token has no write or decay and queries one of these $R+1$
+coordinates uniformly, independently of the prefix. For every causal
+rank-$R$ reconstruction $B$, the mean squared read error is
+
+$$
+\frac{1}{R+1}\sum_{i=1}^{R+1}
+\lVert e_i-B^\top e_i\rVert^2 \ge \frac{1}{R+1}.
+$$
+
+The first $R+1$ rows of $B$ have rank at most $R$, so best rank-$R$
+approximation of the corresponding identity rows incurs squared error
+at least one. Keeping any $R$ of the directions attains equality.
+A hindsight allocator can keep the queried coordinate and incur zero.
+The argument also applies to a pool of $R+1$ scalar heads with a total of
+$R$ rank units and zero floors, when one uniformly chosen head is read.
+Thus even perfect conditional calibration cannot give a universal finite
+multiplicative guarantee against future-aware allocation. This bound
+concerns squared read error. A nonlinear label decoder can recover the
+correct class from a distorted vector.
+
+### Forecast error with packed actions
+
+Fix the actual action menu, including rotations, caps and rounding.
+Suppose a policy selects $a$ within $\eta$ of the minimum of
+$L_{\widehat C}$ on that menu. Write $a^*$ for its true conditional
+optimum and $\delta_h=\lVert C_h-\widehat C_h\rVert_2$. Then
+
+$$
+L_C(a)-L_C(a^*)\le \eta+
+\sum_h \delta_h\left(\lVert D_h(a)\rVert_F^2+
+\lVert D_h(a^*)\rVert_F^2\right).
+$$
+
+Insert and subtract both forecast risks. Each remaining trace difference
+is bounded by the spectral norm of the metric error times the squared
+Frobenius norm of the residual. If a cheaper proxy differs uniformly from
+$L_{\widehat C}$ by $\tau$ and its allocation is solved exactly, one may
+set $\eta=2\tau$ by the same argument. In particular, given ideal errors
+$E_h$ and additional packing errors $P_h$, a valid $\tau$ is the maximum over
+the menu of
+
+$$
+\sum_h\lVert\widehat C_h\rVert_2
+\left(2\lVert E_h\rVert_F\lVert P_h\rVert_F+\lVert P_h\rVert_F^2\right)
+$$
+
+when the proxy is the exact pre-packing quadratic loss. This follows by
+expanding $D_h=E_h+P_h$ and bounding the cross term. These are conditional
+inequalities. They do not assume that all numerical errors in the native
+implementation arise from packing.
 
 ## Generalized transitions
 

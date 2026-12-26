@@ -43,13 +43,16 @@ class Proposal:
 
     states: list
     costs: list[float]
+    deferred: bool = False
 
 
 def propose(pair, metric, grew, lower):
     """Try one rotation with the innovation, then at most one donation."""
     x, u = pair
     n = x.shape[1]
-    options = Proposal([pair], [])
+    options = Proposal([pair], [], bool(grew and n <= lower))
+    if options.deferred:
+        lower = n - 1
     if n <= lower:
         return options
     norms = np.sum(metric[:, None] * x**2, axis=0)
@@ -90,10 +93,10 @@ def allocate(options, budget, upper):
             raise ValueError("infeasible upper bound")
         for i in range(drops[h], len(p.costs)):
             # Preserve nesting even at rounding-level eigenvalue ties.
-            offers.append((max(p.costs[: i + 1]), h, i))
+            offers.append((p.deferred, max(p.costs[: i + 1]), h, i))
     if need > len(offers):
         raise ValueError("infeasible rank budget")
-    for _, h, _ in sorted(offers)[:need]:
+    for _, _, h, _ in sorted(offers)[:need]:
         drops[h] += 1
     loss = sum(sum(p.costs[:d]) for p, d in zip(options, drops))
     return [p.states[d] for p, d in zip(options, drops)], float(loss)
@@ -102,16 +105,17 @@ def allocate(options, budget, upper):
 def spectral(expanded, metric, budget, lower, upper):
     """Unrestricted rank allocation on the SAME incoming states, in FP64."""
     options = []
-    for (x, u), weight in zip(expanded, metric):
+    floors = np.broadcast_to(lower, (len(expanded),))
+    for (x, u), weight, floor in zip(expanded, metric, floors, strict=True):
         root = np.sqrt(weight)[:, None]
         left, s, rot = np.linalg.svd(root * x, full_matrices=False)
         left = (left * s) / root
         right = u @ rot.T
         states = [
             (left[:, :r], right[:, :r])
-            for r in range(len(s), min(lower, len(s)) - 1, -1)
+            for r in range(len(s), min(floor, len(s)) - 1, -1)
         ]
-        options.append(Proposal(states, list(s[lower:][::-1] ** 2)))
+        options.append(Proposal(states, list(s[floor:][::-1] ** 2)))
     return allocate(options, budget, upper)
 
 
@@ -150,7 +154,9 @@ def step(
     expanded = [expand(*args) for args in zip(state, k, v, alpha, beta)]
     y = np.stack([(q[i] @ x) @ u.T for i, (x, u) in enumerate(expanded)])
     if oracle:
-        new, loss = spectral(expanded, metric, budget, lower, upper)
+        # Relax the transfer limit while protecting the same attained floors.
+        floors = [min(lower, pair[0].shape[1]) for pair in state]
+        new, loss = spectral(expanded, metric, budget, floors, upper)
     else:
         choices = [
             propose(pair, metric[i], pair[0].shape[1] > state[i][0].shape[1], lower)

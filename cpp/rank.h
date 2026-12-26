@@ -17,9 +17,12 @@ namespace wigra {
 
 struct Offer {
   float cost;
-  int head, order;
+  int head;
+  uint8_t order;
+  bool deferred;
   bool operator<(const Offer &o) const {
-    return std::tie(cost, head, order) < std::tie(o.cost, o.head, o.order);
+    return std::tie(deferred, cost, head, order) <
+           std::tie(o.deferred, o.cost, o.head, o.order);
   }
 };
 
@@ -129,7 +132,10 @@ class RankMemory {
       }
       return;
     }
-    if (n <= lower || (fixed && n <= quotas[head]))
+    // Protect every established floor slot. If too many cold heads
+    // activate at once, defer only the admissions that cannot fit.
+    const int minimum = std::min(lower, r);
+    if (n <= minimum || (fixed && n <= quotas[head]))
       return;
     float total = 0;
     for (int i = 0; i < n; ++i) {
@@ -172,7 +178,7 @@ class RankMemory {
           std::max(costs[0], ws->energy[p.rotate] + ws->energy[r] - costs[0]);
       --n;
     }
-    if (n > lower) {
+    if (n > minimum) {
       p.discard = static_cast<int>(
           std::min_element(ws->energy.begin(), ws->energy.begin() + n) -
           ws->energy.begin());
@@ -202,8 +208,8 @@ class RankMemory {
       costs[0] = write_norm;
     costs[1] = std::max(costs[0], costs[1]);
     for (int i = p.drops; i < m; ++i)
-      ws->offers.push_back(
-          {costs[i] * scale * (p.n - i <= r ? friction : 1.f), head, i});
+      ws->offers.push_back({costs[i] * scale * (p.n - i <= r ? friction : 1.f),
+                            head, static_cast<uint8_t>(i), p.n <= lower});
   }
 
   // Return the number of candidate directions and the energy of the

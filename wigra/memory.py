@@ -34,6 +34,9 @@ def memory(
     WIGRA and write_energy allocate dynamically. Fixed and spectral use
     equal quotas unless supplied. Rebase recycles a fixed-quota subspace.
     no_rotation restricts planes to their axes.
+    An attained floor is protected. When several dormant heads start
+    writing, their growth toward the floor takes priority over ordinary
+    growth. Each head can donate at most one incumbent rank per step.
     The relative exponent scales scores by inverse post-write state energy
     raised to this power. Static weights can encode per-head sensitivity.
 

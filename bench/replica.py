@@ -24,19 +24,21 @@ def decode(packet):
     return packet[0].astype(np.float64) * packet[1]
 
 
-def solve(count, first, second, capacity, maximum):
+def solve(count, first, second, capacity, maximum, deferred=None):
     """Merge per-head chains without sorting the complete set of marginals."""
     drop = (count > maximum).astype(np.int32)
+    if deferred is None:
+        deferred = np.zeros(len(count), bool)
     queue = []
     for j in range(len(count)):
         price = (second if drop[j] else first)[j]
         if np.isfinite(price):
-            heapq.heappush(queue, (price, j))
+            heapq.heappush(queue, (deferred[j], price, j))
     for _ in range(int((count - drop).sum() - capacity)):
-        _, idx = heapq.heappop(queue)
+        _, _, idx = heapq.heappop(queue)
         drop[idx] += 1
         if drop[idx] == 1 and np.isfinite(second[idx]):
-            heapq.heappush(queue, (second[idx], idx))
+            heapq.heappush(queue, (deferred[idx], second[idx], idx))
     return drop
 
 
@@ -172,7 +174,9 @@ class Replica:
         donate = remaining.argmin(1)
         cost = remaining[rows, donate]
         first = np.where(has_plane, small, cost)
-        first[count <= self.floor] = np.inf
+        cold = grow & (count <= self.floor)
+        first = np.where(grow & (self.count == 0), (self.metric * z * z).sum(1), first)
+        first[(count <= self.floor) & ~grow] = np.inf
         second = np.where(has_plane & (self.count > self.floor), cost, np.inf)
         if capture:
             base = np.stack([first, second])
@@ -200,7 +204,7 @@ class Replica:
             first *= weight
             second *= weight
         drop = (
-            solve(count, first, second, self.capacity, self.maximum)
+            solve(count, first, second, self.capacity, self.maximum, cold)
             if self.transfer
             else np.maximum(0, count - self.fixed)
         )
