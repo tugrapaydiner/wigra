@@ -35,6 +35,10 @@ def betting_lower(x, tail):
 
 def intervals(x, tail, replicates, seed, *, bounded):
     """Return lower and upper confidence limits for each column mean."""
+    return _resample(x, tail, replicates, seed, bounded=bounded)[0]
+
+
+def _resample(x, tail, replicates, seed, *, bounded):
     require(
         0 < tail < 0.5 and x.ndim == 2 and np.isfinite(x).all(),
         "invalid interval inputs",
@@ -57,7 +61,45 @@ def intervals(x, tail, replicates, seed, *, bounded):
         bands["betting"] = np.stack((betting_lower(x, tail), -betting_lower(-x, tail)))
     all_limits = np.stack(list(bands.values()))
     bands["envelope"] = np.stack((all_limits[:, 0].min(0), all_limits[:, 1].max(0)))
-    return bands
+    return bands, boot
+
+
+def simulation_range(draws, bands, tail, pairs, threshold):
+    """Simultaneous 99% ranges for the limits with infinitely many resamples.
+
+    These are conditional on the observed units. For the lower quantile,
+    the number of draws strictly below that quantile is dominated by a
+    Binomial(n, tail). The number at or below it dominates that binomial.
+    Reflect the indices for the upper quantile. Ties are allowed.
+    """
+    n = len(draws)
+    error = 0.01 / (4 * pairs)
+    lo = int(binom.ppf(error, n, tail))
+    hi = int(binom.isf(error, n, tail)) + 1
+    require(1 <= lo <= hi <= n, "insufficient resampling precision")
+    positions = [lo - 1, hi - 1, n - hi, n - lo]
+    draws.partition(positions, axis=0)
+    low, high = np.split(draws[positions], 2)
+    for name in ("t", "betting"):
+        if name in bands:
+            low = np.minimum(low, bands[name][0])
+            high = np.maximum(high, bands[name][1])
+    low, high = low.min(1), high.min(1)
+    if low[0] > threshold:
+        status = "passes"
+    elif high[1] < threshold:
+        status = "refuted"
+    elif low[1] <= threshold <= high[0]:
+        status = "unresolved"
+    else:
+        status = "sensitive"
+    return {
+        "draws": n,
+        "lower_quantile_order_indices": [lo, hi],
+        "minimum_lower_limit": low.tolist(),
+        "minimum_upper_limit": high.tolist(),
+        "quality_over_range": status,
+    }
 
 
 def score(row, metric):
@@ -162,7 +204,9 @@ def assess(plan, name, rows, timing=None):
     pairs = sum(len(item["controls"]) for item in plan["primary"].values())
     tail = stats["alpha"] / (2 * pairs)
     seed = [stats["seed"], list(plan["primary"]).index(name)]
-    limits = intervals(x, tail, stats["replicates"], seed, bounded=metric == "recall")
+    limits, draws = _resample(
+        x, tail, stats["replicates"], seed, bounded=metric == "recall"
+    )
     means = values.mean(0)
     best = controls[int(np.argmax(means[1:] if metric == "recall" else -means[1:]))]
     lower, upper = limits["envelope"].min(axis=1)
@@ -193,6 +237,9 @@ def assess(plan, name, rows, timing=None):
             for j, method in enumerate(controls)
         },
     }
+    result["sensitivity"]["resampling"] = simulation_range(
+        draws, limits, tail, pairs, threshold
+    )
     if timing is not None:
         result["sensitivity"].update(paired_time(timing, target, best))
         ratio = service(timing, target) / service(timing, best)

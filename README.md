@@ -166,8 +166,9 @@ required three simultaneous admissions below the rank floor. Only two
 heads could donate. The [startup rule](THEORY.md#linear-work-in-the-size-of-the-factors)
 now defers the least costly excess requests. This leaves previously
 feasible choices unchanged. The incomplete run was discarded and the
-suite restarted at the original first seed. No methods, seeds, margins
-or contrasts changed.
+suite restarted at the original first seed. All 22,646 rows completed
+before the interruption were byte-identical on replay. No methods,
+seeds, margins or contrasts changed.
 
 To reproduce the original study, use two threads for every fitting command
 above and add the other two compact core widths. Use separate directories
@@ -253,6 +254,33 @@ The interval from order statistic $k$ to $n+1-k$ covers that median
 except when one of the two binomial tails occurs. Apply the same
 within-family tail allocation as for the mean. The two analyses have
 separate coverage statements.
+
+Small samples limit the resolution of bounded recall. With all paired
+differences equal to zero, a deterministic upper limit valid for every
+distribution on $[-1,1]$ must be at least $1-p^{1/n}$ at tail probability
+$p$. Give probability $q$ to zero and the rest to one. The all-zero
+sample occurs with probability $q^n$. For $q^n>p$ the limit must cover
+$1-q$. Take $q$ down to $p^{1/n}$ and reflect the argument for the
+lower limit. At the primary tail probability the minimum half-widths
+on an all-tie sample are 18.0, 12.4 and 4.0 percentage points for
+40, 60 and 192 units. A tie in sample recall gives little evidence of
+equivalence at one percentage point.
+
+The report also checks Monte Carlo error in the bootstrap limits. It
+keeps the original draws and decision rule. For $B$ draws, choose
+one-based ranks $\ell,u$ so the lower and upper tails of a
+$\mathrm{Binomial}(B,p)$ outside $[\ell,u-1]$ are each at most
+$0.01/(4m)$, where $m$ is the number of comparisons in that family.
+The number of draws strictly below the exact bootstrap $p$-quantile
+is stochastically bounded above by this binomial. The count at or below
+the quantile is bounded below by it. Thus the two order statistics
+bracket the quantile, allowing ties, except for these tails. Reflect the
+ranks for the upper quantile. Take the same envelope and minimum over
+controls at both extremes. A union bound gives 99% simultaneous coverage
+of these numerical ranges conditional on the observations within each
+family. The label `sensitive` means the ranges permit different decisions.
+This check concerns simulation error only. It cannot establish population
+coverage of a percentile interval.
 
 For timings the primary service ratio divides two medians. A descriptive
 check pairs methods by randomized round and takes the median of the
