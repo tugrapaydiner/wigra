@@ -12,6 +12,7 @@ from .inference import assess, intervals, matrix, median_band, paired_time, serv
 from .suite import (
     PIVOT_TABLES,
     catalog,
+    load_protocol,
     parse_runs,
     pivot_protocol,
     protocol,
@@ -502,6 +503,59 @@ def routing_effects(rows, spec):
     }
 
 
+def load_replication(rows, spec):
+    """Simultaneous mean effects of four-bit transfers, by seed."""
+    plan = load_protocol()
+    units, _, _ = dimensions(spec)
+
+    def recall(case, method):
+        return np.array(
+            [
+                rows[u, case, method]["hits"] / rows[u, case, method]["probes"]
+                for u in units
+            ]
+        )
+
+    contrasts = []
+    scales = []
+    for case, method in plan["comparisons"]:
+        if case == "interaction":
+            delta = recall("uneven", "wigra4") - recall("uneven", method)
+            delta -= recall("balanced", "wigra4") - recall("balanced", method)
+            scales.append(2)
+        else:
+            delta = recall(case, "wigra4") - recall(case, method)
+            scales.append(1)
+        contrasts.append(delta)
+    values = np.column_stack(contrasts)
+    tail = plan["alpha"] / (2 * len(contrasts))
+    bands = intervals(
+        values / scales, tail, plan["replicates"], plan["seed"], bounded=True
+    )
+    margin = plan["margin"]
+    output = {}
+    for j, (case, method) in enumerate(plan["comparisons"]):
+        limits = {k: (b[:, j] * scales[j]).tolist() for k, b in bands.items()}
+        lo, hi = limits["envelope"]
+        if case == "balanced":
+            passes = lo > -margin and hi < margin
+            refuted = lo > margin or hi < -margin
+        else:
+            passes = lo > margin
+            refuted = hi < margin
+        output[case + "_" + method] = {
+            "mean": float(values[:, j].mean()),
+            **limits,
+            "decision": "passes" if passes else "refuted" if refuted else "unresolved",
+        }
+    return {
+        "units": len(units),
+        "family_coverage": 1 - plan["alpha"],
+        "margin": margin,
+        "effects": output,
+    }
+
+
 def retention(tables, specs):
     """When do per-request state savings cover the extra shared tables?"""
     result = {}
@@ -583,6 +637,10 @@ def analyze(directory, names):
         extra["retained_bytes"] = retained
     if "routing" in tables:
         extra["routing"] = routing_effects(tables["routing"], specs["routing"])
+    if "load_replication" in tables:
+        extra["load_replication"] = load_replication(
+            tables["load_replication"], specs["load_replication"]
+        )
     if "stream_replica" in tables:
         extra["stream_replication"] = stream_replication(
             tables["stream_replica"], specs["stream_replica"]

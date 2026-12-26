@@ -11,7 +11,14 @@ import numpy as np
 from .assets import digest
 from .evidence import require
 from .report import analyze
-from .suite import PROTOCOL, catalog, pivot_protocol, routing_protocol, shape_protocol
+from .suite import (
+    PROTOCOL,
+    catalog,
+    load_protocol,
+    pivot_protocol,
+    routing_protocol,
+    shape_protocol,
+)
 
 FITS = (
     "calibration.npz",
@@ -61,6 +68,7 @@ def records(directory):
         "settings": catalog(),
         "rotations": pivot_protocol(),
         "cache": shape_protocol(),
+        "load_replication": load_protocol(),
         "routing": routing_protocol(),
     }
     return {

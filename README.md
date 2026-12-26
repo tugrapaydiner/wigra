@@ -674,6 +674,58 @@ and repetition patterns. It cannot isolate a universal effect of address
 count. The extra update and lookup controls are descriptive. The primary
 decision rule is unchanged.
 
+### Replicating the mean effect of uneven load
+
+The first routing comparison suggested a difference in typical transfer
+gains. Its simultaneous intervals for the means were wide. A separate
+[replication](bench/suite.py) uses 1,536 new paired seeds starting at
+1,059,231. It reuses the generator, ceilings, two routes and all 3,920
+probes per route. No seeds from the first comparison enter this report.
+
+Define a gain as four-bit WIGRA recall minus control recall on one
+seed and route. Use the same five comparisons for every seed.
+
+| Comparison | Target for the mean |
+| --- | --- |
+| Uneven gain over fixed rank | Above 1 percentage point |
+| Balanced gain over fixed rank | Between −1 and +1 percentage points |
+| Uneven minus balanced gain over fixed rank | Above 1 percentage point |
+| Uneven gain over write energy | Above 1 percentage point |
+| Uneven gain over the Hamming cache | Above 1 percentage point |
+
+Fixed rank removes transfers. Write energy retains the transfers and
+changes the admission price. The Hamming cache tests a different read
+rule at the same resource ceilings. The two fixed-rank comparisons and
+their interaction ask whether mobility helps selectively under uneven
+load. They cannot establish that the interference forecast beats simpler
+admission rules.
+
+Use a separate 99% family for the five means with 0.001 in each tail.
+Use the same outer envelope of paired Student, percentile and bounded
+intervals as in the primary comparison. Use 100,000 paired bootstrap
+draws with seed 274363. Rescale only the interaction by two for the
+bounded calculation. A target passes if the entire interval lies strictly
+inside its target region. It is refuted if the interval lies strictly
+outside on one side. Otherwise the comparison is unresolved. On an
+all-tie sample of this size the bounded half-width is 0.573 points for
+a single route and 1.145 points for the interaction.
+
+**Why use more seeds?** There is a limit even for a different test.
+Suppose a paired gain lies in $[-B,B]$. Under an alternative law $F$
+with mean $\mu>\theta>-B$, form a null law by drawing from $F$ with
+probability $q=(B+\theta)/(B+\mu)$ and returning $-B$ otherwise.
+Its mean is $\theta$. For $n$ independent draws, all come from $F$
+with probability $q^n$. A test with size at most $\alpha$ for every
+law of mean at most $\theta$ therefore has power at most
+$\min(1,\alpha/q^n)$ against $F$. For instance, at the original routing
+tail probability $0.01/24$ with $B=1$, $\theta=0$ and a hypothetical
+mean of 0.03, power with 128 observations cannot exceed 1.84%.
+This argument relies only on the support and assumes no additional
+structure in the distribution of paired differences.
+
+This replication is conditional on the choice of follow-up question.
+Its estimates and decisions do not enter the original primary family.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

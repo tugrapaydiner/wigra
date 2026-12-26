@@ -111,6 +111,23 @@ def routing_protocol():
     }
 
 
+def load_protocol():
+    """Replication on fresh paired seeds after inspecting the 128-seed comparison."""
+    return {
+        "alpha": 0.01,
+        "replicates": 100000,
+        "seed": 274363,
+        "margin": 0.01,
+        "comparisons": [
+            ["uneven", "fixed4"],
+            ["balanced", "fixed4"],
+            ["interaction", "fixed4"],
+            ["uneven", "write4"],
+            ["uneven", "hamming1"],
+        ],
+    }
+
+
 def catalog():
     """Add the follow-up and supplementary comparisons to the frozen program."""
     experiments = protocol()["suites"]
@@ -251,6 +268,14 @@ def catalog():
             "count": 128,
             "methods": [m for pair in pairs for m in pair]
             + ["axis4", "write4", "delta4", "sign1", "hamming1"],
+        },
+    }
+    experiments["load_replication"] = {
+        "runner": "routing",
+        "args": {
+            "first": 1059231,
+            "count": 1536,
+            "methods": ["wigra4", "fixed4", "write4", "hamming1"],
         },
     }
     return experiments
