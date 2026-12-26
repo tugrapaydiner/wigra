@@ -803,6 +803,32 @@ python -m bench.suite "$DATA" "$OUT" bolt_overwrite
 python -m bench.report "$OUT" overwrite.json bolt_recall bolt_overwrite
 ```
 
+### Sensitivity to head prices
+
+The [stability certificate](THEORY.md#how-a-prediction-error-can-change-the-allocation)
+uses at most three candidate changes of each size. It checks in linear
+time whether the current removals minimize the total charge and how far
+the head prices can move independently without losing optimality.
+
+The [diagnostic](bench/stability.py) revisits the same RWKV writes as
+the pricing analysis. For each write, optimize the forecast after packing.
+Keep the incoming factors and packed choices fixed. Perturb the 32 head
+multipliers independently by up to 1%, 5% and 20%. Count the decisions
+that remain optimal under every perturbation and sum the largest possible
+excess cost at each radius. A separate dynamic program checks the exact
+rational signs. Also count changes from setting all live multipliers to
+one while retaining the fitted quota prior.
+
+This is a descriptive sensitivity analysis motivated by the pricing
+results. Each write can have a different worst perturbation. The
+calculation makes no assumption about the actual frequency of such
+errors and runs outside the timing measurements.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" stability
+python -m bench.report "$OUT" sensitivity.json pricing stability
+```
+
 ### Transfer to scientific papers
 
 Does the live forecast help when both policies already move capacity?

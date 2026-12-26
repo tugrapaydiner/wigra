@@ -1049,6 +1049,89 @@ count. Total update work is $O((R+H)(d_k+d_v)+H\log H)$, with no term
 depending on context length. The additional working arrays use
 $O(H+d_k+d_v)$ space. The carried state format is unchanged.
 
+### How a prediction error can change the allocation
+
+Consider a fixed table of action costs $c_{hj}$ with $j$ removals at head
+$h$. An action is unavailable if its cost is infinite. Assume at most three
+entries per head indexed by $0,1,2$ and fix the total number of removals.
+A head price multiplier scales its entire row, just as the live sensitivity
+scales the residual costs in RWKV-7. Holding the menu fixed isolates this
+source of uncertainty from changes to a rotation or to the incoming state.
+
+**Proposition 6a.** Given a feasible allocation $a$, one can check its
+optimality and, if optimal, compute its exact stability radius in a single
+pass with $O(H)$ arithmetic and comparisons and constant auxiliary space.
+The radius is the largest $r\in[0,1]$ such that $a$ remains a minimizer
+for every independent choice of multipliers in $[1-r,1+r]$. The result
+allows ties, missing actions and nonconvex prices.
+
+*Proof.* For any feasible competitor $b$, put
+$\Delta_h=c_{h,b_h}-c_{h,a_h}$, $G=\sum_h\Delta_h$ and
+$D=\sum_h|\Delta_h|$. Its smallest possible cost minus that of $a$
+is $G-rD$, attained by taking the lower multiplier for positive differences
+and the upper multiplier for negative ones. An unchanged row contributes
+nothing. Assign the ratio $G/D$ the value one if $D=0$.
+
+The displacements $b_h-a_h$ are integers between $-2$ and $2$ summing
+to zero. Ignoring unchanged heads, partition them into exchanges on
+distinct heads of the following four types.
+
+$$
+(+1,-1),\quad (+2,-2),\quad (+2,-1,-1),\quad (-2,+1,+1).
+$$
+
+Remove cancelling pairs until none remain. Any remainder must consist
+of twos of one sign and ones of the other, which group into triples.
+Each group alone gives a feasible alternative. Since the groups are
+disjoint, the ratio for the full change is a weighted mean of the group
+ratios with weights $D$, unless all differences vanish. Thus the minimum
+ratio is attained on one pair or triple, or is one when no exchange exists.
+A negative minimum certifies suboptimality. Otherwise it is the radius.
+
+For each displacement keep the three smallest available differences and
+their head indices. To see why this suffices, write the ratio as
+$(P-N)/(P+N)$, where $P$ and $N$ are the sums of the positive parts and
+negative magnitudes. It is nondecreasing in each signed difference, also
+when the denominator vanishes under the stated convention. At most two
+other heads in any exchange can block a replacement. Any chosen difference
+outside its retained list can therefore be replaced by a retained one
+without increasing the ratio. Checking all distinct-head combinations of
+the four short lists takes constant work. ∎
+
+Three heads can be necessary. For rows $(10,10,6)$, $(99,3,0)$ and
+$(99,2,0)$, start at $(0,2,2)$. Every pair has ratio at least $95/103$,
+but switching to $(2,1,1)$ has differences $(-4,3,2)$ and ratio $1/9$.
+The [certificate](wigra/stability.py) compares ratios exactly for the
+supplied binary64 table and returns the exchange when the margin is below
+one. The complexity counts bounded-size operations on those inputs. It
+does not include constructing the table or finding an initial solution.
+
+**Cost of instability.** At a larger radius the optimal allocation can
+change while the excess cost of keeping $a$ stays small. The exact worst
+excess over the same box is
+
+$$
+\max_{b:\,\sum_h b_h=\sum_h a_h}
+\sum_h(-\Delta_h+r|\Delta_h|).
+$$
+
+Indeed the two maxima, over multipliers and competitors, commute. The
+worst competitor can now combine several disjoint exchanges. A dynamic
+program over heads and total removals computes this quantity in
+$O(H(K+1))$ work for $K$ removals. The [replay](bench/stability.py) uses
+integer arithmetic after a common dyadic rescaling for rational radii.
+It checks that the maximum is zero exactly when the linear certificate
+covers that radius.
+
+For a nominal minimizer with nonnegative action costs and total loss
+$L$, worst excess is convex in $r$ and lies in $[0,2rL]$. It is a
+maximum of affine functions including zero. After perturbation the
+chosen action costs at most $(1+r)L$ and every competitor costs at
+least $(1-r)L$. The bound is sharp for two identical heads with costs
+$(0,1)$ and one removal. All guarantees concern the supplied menu.
+The radius alone gives no bound on actual forecast error or downstream
+recall.
+
 ## Adversarial queries and label recall
 
 A rank bound on squared error does not by itself bound the number of

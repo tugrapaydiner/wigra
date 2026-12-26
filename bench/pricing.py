@@ -47,14 +47,20 @@ def spectral_bounds(s, root, valid, cell):
     return global_min, local_min
 
 
-def decide(cell):
-    """All decisions use only the current write and calibrated statistics."""
+def metric(cell):
     s = cell.last
     ratio = (
         (cell.fixed + 0.5) / (s["previous"] + 0.5) if cell.anchor else np.ones(cell.h)
     )
     w = cell.metric * (s["sensitivity"] * ratio)[:, None]
     root = np.sqrt(w)[:, :, None] * np.eye(cell.d)
+    return ratio, root
+
+
+def decide(cell):
+    """All decisions use only the current write and calibrated statistics."""
+    s = cell.last
+    ratio, root = metric(cell)
     unrounded = losses(s, root, cell, unrounded=True)
     forecast = losses(s, root, cell)
     need = int(s["count"].sum() - cell.capacity)

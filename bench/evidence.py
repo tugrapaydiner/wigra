@@ -48,6 +48,7 @@ FIELDS = {
     "ledger": "split article task seed length total method budget tokens matched correct answers choice_nll state shifts",
     "forecast": "split article count fixed_sse causal_sse cross prediction_ss",
     "replay": "split article layer method budget decisions transfers changed stay static causal hindsight",
+    "stability": "split article layer method budget decisions revised suboptimal static_changed forecast_packet radius_sum three stable_1 regret_1 stable_5 regret_5 stable_20 regret_20",
     "pricing": "split article layer method budget decisions revised triples nonconvex spectral limited menu unrounded forecast_packet forecast_plane forecast_stay hindsight future_plane future_packet future_unanchored future_stay",
     "bolt_eval": "task split seed unit length obs method budget tokens correct matched answers nll_sum choice_nll kl_sum agree global_bytes prefix_bytes retained decode_bytes encode_products read_products ranks bitplanes",
     "timing": "mode threads length budget trial method prefill_ns encode_ns batch_ns state workspace static step_ns",
@@ -113,7 +114,7 @@ def dimensions(spec):
             units = sorted(RWKV)[: opts.get("count")]
         if runner == "ledger":
             strata = ["records", "overwrite"]
-        elif runner in ("replay", "pricing"):
+        elif runner in ("replay", "pricing", "stability"):
             strata = [3, 11, 19]
     return sorted(map(int, units)), list(strata), methods
 
@@ -443,6 +444,42 @@ def validate(row, runner, opts):
             row["budget"] == opts["budget"]
             and 0 <= row["changed"] <= row["decisions"] <= 27,
             "replay settings",
+        )
+    elif runner == "stability":
+        count = row["decisions"]
+        stable = [row[f"stable_{j}"] for j in (1, 5, 20)]
+        regret = [row[f"regret_{j}"] for j in (1, 5, 20)]
+        require(
+            row["budget"] == opts["budget"]
+            and 0 < count <= 27
+            and 0 <= row["suboptimal"] <= row["revised"] <= count
+            and 0 <= row["three"] <= count
+            and 0 <= row["static_changed"] <= count
+            and 0 <= row["radius_sum"] <= count
+            and row["forecast_packet"] >= 0,
+            "invalid allocation certificate",
+        )
+        require(
+            count >= stable[0] >= stable[1] >= stable[2] >= 0
+            and 0 <= regret[0] <= regret[1] <= regret[2]
+            and all(
+                (n == count) == (r == 0) for n, r in zip(stable, regret, strict=True)
+            ),
+            "inconsistent sensitivity curve",
+        )
+        eps = 1e-12 * (1 + row["forecast_packet"])
+        require(
+            5 * regret[0] <= regret[1] + eps
+            and 4 * regret[1] <= regret[2] + eps
+            and regret[2] <= 0.4 * row["forecast_packet"] + eps,
+            "infeasible worst excess",
+        )
+        limit = sum(x * y for x, y in zip([0.01, 0.04, 0.15], stable, strict=True))
+        upper = 0.01 * count + sum(
+            x * y for x, y in zip([0.04, 0.15, 0.8], stable, strict=True)
+        )
+        require(
+            limit - 1e-10 <= row["radius_sum"] <= upper + 1e-10, "invalid margin sum"
         )
     elif runner == "pricing":
         require(

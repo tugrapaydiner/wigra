@@ -205,7 +205,7 @@ def summary(rows, runner):
                 )
             }
         )
-    elif runner == "pricing":
+    elif runner in ("pricing", "stability"):
         fields = FIELDS[runner].split()
         result.update(
             {k: sum(r[k] for r in rows) for k in fields[fields.index("decisions") :]}
@@ -273,7 +273,7 @@ def describe(rows, spec):
         return {m: rows[0, "", m] for m in methods}
 
     def group(parts):
-        if methods == [""] or runner in ("replay", "pricing"):
+        if methods == [""] or runner in ("replay", "pricing", "stability"):
             return summary(
                 [rows[u, s, methods[0]] for u in units for s in parts], runner
             )
@@ -767,6 +767,20 @@ def analyze(directory, names):
     if "pricing" in tables:
         units, layers, methods = dimensions(specs["pricing"])
         data = tables["pricing"]
+        if "stability" in tables:
+            for key, row in data.items():
+                other = tables["stability"][key]
+                require(
+                    row["decisions"] == other["decisions"]
+                    and row["revised"] == other["revised"]
+                    and math.isclose(
+                        row["forecast_packet"],
+                        other["forecast_packet"],
+                        rel_tol=1e-10,
+                        abs_tol=1e-12,
+                    ),
+                    "sensitivity analysis used different prices",
+                )
         if "replay" in tables:
             for key, row in data.items():
                 other = tables["replay"][key]

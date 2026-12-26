@@ -22,6 +22,7 @@ RUNNERS = {
     "forecast",
     "replay",
     "pricing",
+    "stability",
     "ledger",
     "bolt_eval",
     "overwrite",
@@ -386,6 +387,10 @@ def catalog():
         },
     }
     experiments.update(paper_suites(experiments))
+    experiments["stability"] = {
+        "runner": "stability",
+        "args": experiments["pricing"]["args"].copy(),
+    }
     return experiments
 
 
