@@ -7,22 +7,30 @@ and state budget are shared with the native operator.
 """
 
 import heapq
+import math
 
 import numpy as np
 
 
 def encode(a, unit=False):
-    scale = np.abs(a).max(-1, keepdims=True) / 127
-    codes = np.rint(a / np.maximum(scale, 1.0e-30)).clip(-127, 127).astype(np.int8)
+    tmp = np.abs(a)
+    if tmp.dtype.kind != "f":
+        tmp = tmp.astype(np.float64)
+    scale = tmp.max(-1, keepdims=True) / 127
+    np.divide(a, np.maximum(scale, 1.0e-30), out=tmp)
+    np.rint(tmp, out=tmp)
+    np.clip(tmp, -127, 127, out=tmp)
+    codes = tmp.astype(np.int8)
     if unit:
-        scale = 1.0 / np.maximum(
-            np.linalg.norm(codes.astype(np.float64), axis=-1, keepdims=True), 1.0
-        )
+        norm2 = np.einsum("...i,...i->...", tmp, tmp, dtype=np.float64)
+        scale = 1.0 / np.maximum(np.sqrt(norm2)[..., None], 1.0)
     return codes, scale.astype(np.float32)
 
 
 def decode(packet):
-    return packet[0].astype(np.float64) * packet[1]
+    decoded = packet[0].astype(np.float64)
+    decoded *= packet[1].astype(np.float64)
+    return decoded
 
 
 def solve(count, first, second, capacity, maximum, deferred=None):
@@ -33,12 +41,12 @@ def solve(count, first, second, capacity, maximum, deferred=None):
     queue = []
     for j in range(len(count)):
         price = (second if drop[j] else first)[j]
-        if np.isfinite(price):
+        if math.isfinite(price):
             heapq.heappush(queue, (deferred[j], price, j))
     for _ in range(int((count - drop).sum() - capacity)):
         _, _, idx = heapq.heappop(queue)
         drop[idx] += 1
-        if drop[idx] == 1 and np.isfinite(second[idx]):
+        if drop[idx] == 1 and math.isfinite(second[idx]):
             heapq.heappush(queue, (deferred[idx], second[idx], idx))
     return drop
 
@@ -160,24 +168,40 @@ class Replica:
         u[touched] /= norm
         return x, u, residual, np.where(occupied, diagonal, np.inf)
 
-    def step(self, q, k, v, decay, left, right, gate=None, *, capture=False):
+    def step(
+        self, q, k, v, decay, left, right, gate=None, *, capture=False, workspace=None
+    ):
         if capture and self.pivots > 1:
             raise ValueError("one-action replay requires a single pivot")
         h, c, m, d = self.h, self.c, self.m, self.d
         r = max(int(self.count.max()), 1)
         occupied = np.arange(r) < self.count[:, None]
-        x, u = np.zeros((h, r, d)), np.zeros((h, r, m))
+        # Keep one extra column for the innovation. Compact the surviving
+        # rows once, without assembling a second pair of padded factors.
+        if workspace is None:
+            xx, uu = np.empty((h, r + 1, d)), np.empty((h, r + 1, m))
+            tmp = np.empty((h, max(c, r), d))
+        else:
+            xx, uu, tmp = workspace
+            xx, uu = xx[:, : r + 1], uu[:, : r + 1]
+        xx[:, :r] = 0
+        uu[:, :r] = 0
+        x, u = xx[:, :r], uu[:, :r]
         x[occupied] = decode(self.x)
         u[occupied] = decode(self.u)
         vec = (self.frame @ v[:, :, None])[..., 0]
         tail = vec[:, c:]
 
         def apply(a, coeff):
-            return (
-                a * decay[:, None, :]
-                + (a @ right[:, :, None]) * left[:, None, :]
-                + coeff[:, :, None] * k[:, None, :]
-            )
+            # Both inputs to this operation are private decoded arrays.
+            projection = a @ right[:, :, None]
+            a *= decay[:, None, :]
+            term = tmp[:, : a.shape[1]]
+            np.multiply(projection, left[:, None, :], out=term)
+            a += term
+            np.multiply(coeff[:, :, None], k[:, None, :], out=term)
+            a += term
+            return a
 
         core = apply(decode(self.core), vec[:, :c])
         self.core = encode(core)
@@ -214,14 +238,18 @@ class Replica:
             gram[:, :, 0, 1] = gram[:, :, 1, 0] = np.einsum(
                 "hij,hj->hi", x, self.metric * z
             )
-            vals, axes = np.linalg.eigh(gram)
-            best = np.where(occupied, vals[:, :, 0], np.inf).argmin(1)
+            # Empty slots never offer a rotation. Only the winning
+            # plane in each head needs eigenvectors.
+            prices = np.full((h, r), np.inf)
+            prices[occupied] = np.linalg.eigvalsh(gram[occupied])[:, 0]
+            best = prices.argmin(1)
             span = (rows, best)
-            small = np.maximum(0, vals[span][:, 0])
+            vals, axes = np.linalg.eigh(gram[span])
+            small = np.maximum(0, vals[:, 0])
             remaining = gram[:, :, 0, 0].copy()
             remaining[~occupied] = np.inf
-            remaining[span] = np.where(has_plane, vals[span][:, 1], remaining[span])
-            coef = axes[rows, best, :, 1]
+            remaining[span] = np.where(has_plane, vals[:, 1], remaining[span])
+            coef = axes[:, :, 1]
             tied = (gram[rows, best, 0, 1] == 0) & (
                 gram[rows, best, 0, 0] == gram[rows, best, 1, 1]
             )
@@ -299,8 +327,9 @@ class Replica:
         donate_now = (count - drop) < self.count
         occupied[rows[donate_now], donate[donate_now]] = False
         keep = np.column_stack((occupied, grow & (drop == 0)))
-        self.x = encode(np.concatenate((x, z[:, None, :]), 1)[keep])
-        self.u = encode(np.concatenate((u, direction[:, None, :]), 1)[keep], unit=True)
+        xx[:, r], uu[:, r] = z, direction
+        self.x = encode(xx[keep])
+        self.u = encode(uu[keep], unit=True)
         self.count = keep.sum(1, dtype=np.int32)
         self.peak = max(self.peak, self.state_bytes)
         if self.peak > self.budget or not np.array_equal(self.count, count - drop):
@@ -311,9 +340,14 @@ class Replica:
         return self.affine(*args)
 
     def affine(self, *args):
+        workspace = (
+            np.empty((self.h, self.maximum + 1, self.d)),
+            np.empty((self.h, self.maximum + 1, self.m)),
+            np.empty((self.h, max(self.maximum, self.c), self.d)),
+        )
         return np.stack(
             [
-                self.step(*row)
+                self.step(*row, workspace=workspace)
                 for row in zip(*(x.astype(np.float64) for x in args), strict=True)
             ]
         ).astype(np.float32)
