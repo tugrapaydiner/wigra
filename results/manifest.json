@@ -1,0 +1,98 @@
+{
+  "scope": "primary_quality",
+  "protocol": "ea422ce99a1c25184d22664cdd80dbe922a6709dcd88332a0ef0a0e6256846df",
+  "plan": "36706fde53e74249f094b8b95de55dd8dd40fe838fe30bd874cf467117239aaa",
+  "evidence": {
+    "stream_primary.csv": "93a559c0bb1f8b8a7037dcb848739e9f7bf6de623a025f20f32586ec83de5c1a",
+    "rwkv_primary.csv": "0168087f0f4a176a0bbab4eebea6a3f4d04fa972ed3061febb6a23304e703a14",
+    "rwkv_ledger.csv": "c1d68aab177f6b6ed718330c861baf734a645c706e9a7aeb28ba142a2b61152a",
+    "bolt_primary.csv": "da487dfc82403190abb5b7800759b8d0491560962ae1e43a2f0c250d9ec65d21",
+    "bolt_recall.csv": "93d95106b3e9da25696d00ba9388aaef99d35dc0676e29c51e96245801e478f1",
+    "summary.json": "45ad8b812d057288021e0014822d0566c2ccd6c20ddacdb3686877d7475a3ff8"
+  },
+  "sources": {
+    "primary_implementation": "f42b8eb294dd490e08641d7ebf18ee9525d78e08fa650bb4c80f2ea8f9fd78f6",
+    "primary_design": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "stream_admission": "cd1cbe334e6ab41c9a21ccd1071e2158c45430dafdd820140f832938f03af048",
+    "rotation_design": "b807261b1c0979a53b1ba6383abfdedf107a695e6591d51bf9d881aabb8c9470",
+    "cache_followup_design": "3f9e0b7bbab8f92b5b7c85b0941781c4c05005b15eb2b88d0c020ca4c32b92c5",
+    "support_comparison": "1587b54bf84848f8df5151ec8d1c7da4f49102582f95890f1d45f9e202decaa0",
+    "routing_design": "8c8d5d53fa73fc6bedc7a3aebc1fa2dc54b2612c2ec951fb12f2867a7dfdad3b",
+    "routing_replication": "dcaac30a572bcbecfe81ddf6cae0fae98074a6c057e273e6bb1ed73f7c37e78f",
+    "allocation_design": "b3373991139bbbeab17b2da19ff99855c5d09221edc424532018a0a682838c85",
+    "paper_design": "737b941d54c9608dee438749eb47af445bf08cb43ef8b2d7d3aeb54d310131c3",
+    "overwrite_intervention": "7cf19ae442157ab6792acc7b06a362b1caa53a0ef7c1ccc1c8a09fe5f0bc1942",
+    "price_stability": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916",
+    "reproduction": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916"
+  },
+  "measurement_revisions": {},
+  "inputs": {
+    "bolt": {
+      "repository": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16",
+      "revision": "a72c56a64fbff24246ca8ffb44e7e445c1d08631"
+    },
+    "rwkv": {
+      "repository": "RWKV/RWKV7-G1n-1.5B-20261212",
+      "revision": "a9b1895d8696a51c1b7978776c66930a6a3f709f"
+    },
+    "papers": {
+      "repository": "datasets/allenai/qasper",
+      "revision": "06806e4608976fc2fac0a090ac425d5b2b29caf4"
+    },
+    "pg": {
+      "repository": "datasets/emozilla/pg19-test",
+      "revision": "c5e39bf32e33f9111323aa68d7d9000d22722035"
+    },
+    "squad": {
+      "repository": "datasets/rajpurkar/squad",
+      "revision": "7b6d24c440a36b6815f21b70d25016731768db1f"
+    },
+    "wiki": {
+      "repository": "datasets/Salesforce/wikitext",
+      "revision": "b08601e04326c79dfdd32d625aee71d232d685c3"
+    }
+  },
+  "platform": {
+    "system": "Linux x86-64",
+    "cpu": "AMD EPYC 9V74",
+    "cpu_quota": 4,
+    "compiler": "GCC 14.2.0",
+    "native_build": true,
+    "lapack": "3.12.1 LP64",
+    "python": "CPython 3.12.14",
+    "packages": {
+      "torch": "2.8.0+cpu",
+      "transformers": "5.15.0",
+      "tokenizers": "0.22.2",
+      "numpy": "2.3.5",
+      "pyarrow": "27.0.0",
+      "scipy": "1.17.0",
+      "safetensors": "0.8.0",
+      "pybind11": "3.0.1",
+      "setuptools": "84.2.1",
+      "wheel": "0.48.0"
+    },
+    "calibration_threads": 2,
+    "checkpoint_quality_threads": 2,
+    "latency_threads": {
+      "checkpoint": 4,
+      "stream": 1,
+      "recurrent_kernel": 1,
+      "cache_codec": 1
+    },
+    "openblas_threads": 1
+  },
+  "fits": {
+    "calibration.npz": "84e72e4d8d45d0e0bdf081221a40915cbeec634ef393ac87822e3139a5108ffb",
+    "forecast.npz": "f30b947cead92cfb105d82acec6d076c5a0af6a71293f267bdfe8a9988594cbc",
+    "quotas.npz": "188f08409ec8b8d6907ffea6ccfba5fc32e8c76c9ceedbab8e8a10a040ea2c15",
+    "quotas-8-compact.npz": "0c632bcd61c53077b286ce07fb57757cc7079f9b410f84d8c648c8b8f679637d",
+    "quotas-16-compact.npz": "3659abe14b76659a2e478d98f6d5b0a7aee33c6a408a0b3fab5746b3d2fe33ff",
+    "quotas-24-compact.npz": "73c65e02253cfd09e2b60e2c5fb9dec1eabc93ca92cdd93a6a57dd92e3c3dbcc",
+    "quotas-16-compactx8.npz": "0434f57ba342dfe823796c5af91aab533073e075145264cc6783db54d35b46b8",
+    "stepquant.npz": "12ce5c92cc3309ff084379d84cd2b0300880f500641eb88a56f333c9f20e8d15",
+    "transform.pt": "5e9f16480d22d10f48c36a7f885cd4471726096f2d1240995c992b0bad963c36",
+    "response.pt": "1b80ab2e24c7d7d9d53c0e1c506a26888f45bee7f0d6bbd1b1966490de3fe258",
+    "cobra.pt": "19b4609abc94e424ac5e62b6596059dae632a271af85f1dd1f75ab0a9156c1e2"
+  }
+}

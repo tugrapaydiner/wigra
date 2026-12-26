@@ -18,6 +18,7 @@ from .suite import (
     load_protocol,
     paper_protocol,
     pivot_protocol,
+    protocol,
     routing_protocol,
     shape_protocol,
 )
@@ -64,8 +65,15 @@ def checksum(path):
     return h.hexdigest()
 
 
-def records(directory):
-    names = list(catalog())
+def suites(scope):
+    if scope == "primary_quality":
+        return list(protocol()["primary"])
+    require(scope == "all", "unknown evidence scope")
+    return list(catalog())
+
+
+def records(directory, scope="all"):
+    names = suites(scope)
     plans = {
         "settings": catalog(),
         "rotations": pivot_protocol(),
@@ -76,6 +84,7 @@ def records(directory):
         "routing": routing_protocol(),
     }
     return {
+        "scope": scope,
         "protocol": digest(PROTOCOL),
         "plan": hashlib.sha256(json.dumps(plans, sort_keys=True).encode()).hexdigest(),
         "evidence": {
@@ -107,9 +116,15 @@ def compare(actual, expected, key="summary"):
 
 def verify(directory, data=None):
     manifest = json.loads((directory / "manifest.json").read_text())
-    for name, value in records(directory).items():
+    scope = manifest["scope"]
+    names = suites(scope)
+    require(
+        {p.stem for p in directory.glob("*.csv")} == set(names),
+        "evidence tables do not match the declared scope",
+    )
+    for name, value in records(directory, scope).items():
         require(manifest[name] == value, "different " + name)
-    print("Verified protocol, experiment settings and evidence files.", flush=True)
+    print(f"Verified {len(names)} tables and settings for {scope}.", flush=True)
     if data:
         for name in FITS:
             require(
@@ -117,7 +132,7 @@ def verify(directory, data=None):
             )
         print("Verified fitted arrays.", flush=True)
     saved = json.loads((directory / "summary.json").read_text())
-    recomputed = analyze(directory, list(catalog()))
+    recomputed = analyze(directory, names)
     compare(json.loads(json.dumps(recomputed, allow_nan=False)), saved)
     print("Reproduced every reported statistic from the paired tables.")
 

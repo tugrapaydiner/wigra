@@ -9,6 +9,35 @@ fixed number of factor columns using those estimates.
 The local spectral oracle measures the cost of a rank decision on the same
 incoming state. Its bound does not imply a recall or throughput advantage.
 
+## Primary quality results
+
+**The joint superiority hypothesis was refuted.** Sign lookup beat WIGRA
+on the streams. On RWKV-7 the upper confidence limit ruled out the
+planned 0.5% perplexity reduction over the strongest control. Three
+other endpoints remain unresolved.
+
+| Endpoint | WIGRA | Leading control | Effect [95% family interval] | Decision |
+| --- | ---: | ---: | ---: | --- |
+| [Stream recall](results/stream_primary.csv) | 65.87% | `hamming1` 99.79% | −33.91 [−37.24, −27.17] | Refuted |
+| [RWKV perplexity](results/rwkv_primary.csv) | 9.4310 | `adaptive16` 9.4368 | +0.061 [−0.279, 0.401] | Refuted |
+| [RWKV code recall](results/rwkv_ledger.csv) | 76.35% | `branch24` 80.52% | −4.17 [−19.27, 12.19] | Unresolved |
+| [Bolt KL](results/bolt_primary.csv) | 0.005695 | `guardrate` 0.005783 | −0.202 [−23.398, 0.258] | Unresolved |
+| [Bolt record recall](results/bolt_recall.csv) | 60.31% | `kivi32` 66.88% | −6.56 [−27.52, 17.19] | Unresolved |
+
+The [fixed protocol](bench/protocol.json) specifies 70 paired contrasts.
+Each row identifies the best observed eligible control. The interval
+allows the strongest control to vary. Positive effects favor WIGRA.
+Recall effects use percentage points with a one-point target. Perplexity
+uses relative percent reduction. KL scores use nats per token. The KL
+effect uses millinats after deducting the 5% target. Coverage for
+unbounded losses is approximate.
+
+The [five tables](results) contain 39,596 held-out observations. The
+[summary](results/summary.json) gives every paired comparison.
+`python -m bench.archive results` checks the [manifest](results/manifest.json)
+and recomputes the statistics. This release covers quality. The separate
+service-time checks are pending.
+
 ## CPU inference
 
 Use Python 3.10+, GCC 13+ with `_Float16` support and system LP64 LAPACK.
