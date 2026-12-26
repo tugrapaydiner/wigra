@@ -3,7 +3,7 @@
 import re
 
 from wigra import row_bytes
-from wigra.budget import core_products, plane_products
+from wigra.budget import core_products, packet_products, plane_products
 
 # Scalar product or division allowances per head, pooled over a layer.
 LIMITS = {1152: 32768, 2304: 65536, 4352: 131072}
@@ -40,7 +40,8 @@ def stream_products(name, budget, heads, width, state):
         # same arithmetic ceiling as for scalar attention for comparability.
         return slots * (6 * d + 16) + heads * (12 * d + 48)
     total = (state - 4 * heads) // (2 * row_bytes(d, b))
-    return plane_products(heads, d, d, total)
+    cost = packet_products if mode == "packet" else plane_products
+    return cost(heads, d, d, total)
 
 
 def recurrent_products(name, budget, compact):
@@ -61,7 +62,8 @@ def recurrent_products(name, budget, compact):
         period = 1 + max(0, (h * (budget - used) - 4) // (h * d * 10))
         return periodic_products(h, d, d, period)
     match = re.fullmatch(
-        r"(shared|head|weighted|branch|hybrid|adaptive|predict|causal)([0-9]+)", name
+        r"(shared|head|weighted|branch|hybrid|adaptive|predict|causal|packet)([0-9]+)",
+        name,
     )
     c = (
         int(match[2])
@@ -75,7 +77,7 @@ def recurrent_products(name, budget, compact):
             d,
             c,
             compact=compact,
-            conditioned=name.startswith(("causal", "predict")),
+            conditioned=name.startswith(("causal", "predict", "packet")),
         )
         if c
         else 0
@@ -87,7 +89,8 @@ def recurrent_products(name, budget, compact):
         * (budget - 4 - c * row_bytes(d, 8))
         // (row_bytes(d, 8) + row_bytes(d - c, 8))
     )
-    return base + plane_products(h, d, d - c, min(total, h * min(48, d - c)))
+    cost = packet_products if name.startswith("packet") else plane_products
+    return base + cost(h, d, d - c, min(total, h * min(48, d - c)))
 
 
 def check(products, budget, heads):

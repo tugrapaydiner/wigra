@@ -30,6 +30,17 @@ def catalog():
     """Add descriptive comparisons. The default program stays frozen."""
     experiments = protocol()["suites"]
     for name, base, methods in (
+        ("packet_stream", "stream_primary", ["packet4", "packet8", "capped4"]),
+        (
+            "time_packet_stream",
+            "time_stream",
+            ["wigra4", "capped4", "packet4", "wigra8", "packet8"],
+        ),
+        ("packet_language", "rwkv_primary", ["packet16"]),
+        ("packet_ledger", "rwkv_ledger", ["packet16"]),
+        ("packet_pg", "rwkv_pg", ["packet16"]),
+        ("time_packet", "time_rwkv", ["causal16", "packet16", "branch16"]),
+        ("memory_packet", "memory_rwkv", ["packet16"]),
         ("step_language", "rwkv_primary", ["step4", "dual4"]),
         ("step_ledger", "rwkv_ledger", ["step4"]),
         ("step_pg", "rwkv_pg", ["step4"]),

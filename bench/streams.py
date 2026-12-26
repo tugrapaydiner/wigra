@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from wigra import associative, matrix, memory, periodic, row_bytes
+from wigra.budget import capacity
 
 from .costs import LIMITS, check, stream_products
 
@@ -154,6 +155,8 @@ def build(name, budget, heads, width):
     policy = {
         "wigra": "wigra",
         "fixed": "fixed",
+        "packet": "packet",
+        "capped": "wigra",
         "axis": "no_rotation",
         "write": "write_energy",
         "relative": "wigra",
@@ -163,6 +166,11 @@ def build(name, budget, heads, width):
     }[mode]
     average = (budget - 4) // (2 * row_bytes(d, bits))
     floor = 1 if mode == "free" else max(1, average // 2)
+    if mode == "capped":
+        # Match the additional arithmetic paid by packet pricing by
+        # keeping its pool size, while using the original plane prices.
+        ranks = capacity(h, d, d, LIMITS[budget] * heads, packet=True)
+        size = min(size, 4 * h + 2 * ranks * row_bytes(d, bits))
     return memory(
         h,
         d,

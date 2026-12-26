@@ -3,6 +3,7 @@
 #include <tuple>
 
 #include "codec.h"
+#include "packet.h"
 #include <limits>
 #include <numeric>
 #include <string>
@@ -53,6 +54,7 @@ class RankMemory {
     std::vector<float> factors, energy, residual, gram, eigen, work;
     std::vector<Offer> offers;
     std::vector<Plan> plans;
+    std::unique_ptr<PacketPrices> packets;
   };
   std::shared_ptr<Workspace> ws = std::make_shared<Workspace>();
 
@@ -204,6 +206,10 @@ class RankMemory {
     if (!std::isfinite(scale))
       throw std::overflow_error("nonfinite forecast");
     p.drops = std::max(0, p.n - upper);
+    if (ws->packets) {
+      ws->packets->set_scale(head, scale);
+      return;
+    }
     if (novelty && p.n > r)
       costs[0] = write_norm;
     costs[1] = std::max(costs[0], costs[1]);
@@ -368,7 +374,12 @@ public:
         ranks < lower * h || ranks > upper * h ||
         (static_cast<int64_t>(ranks) + h) * (d + e) > 200000000)
       throw std::invalid_argument("invalid dimensions or rank limits");
-    if (!fixed && !novelty && rotate && policy != "wigra")
+    if (policy == "packet") {
+      if (power != 0 || hold != 1)
+        throw std::invalid_argument(
+            "packet allocation requires absolute loss and unit friction");
+      ws->packets = std::make_unique<PacketPrices>(h, d, e);
+    } else if (!fixed && !novelty && rotate && policy != "wigra")
       throw std::invalid_argument("unknown allocation policy");
     if (!(power >= 0 && power <= 1))
       throw std::invalid_argument("relative must be in [0,1]");
@@ -401,7 +412,7 @@ public:
     ws->staged.resize(size_t(2) * h * stride);
     ws->residual.resize(std::max(d, e));
     ws->energy.resize(upper + 1);
-    ws->offers.reserve(2 * h);
+    reserve_offers();
     ws->plans.resize(h);
     if (spectral) {
       int n = *std::max_element(quotas.begin(), quotas.end()) + 1;
@@ -413,13 +424,17 @@ public:
     }
   }
 
-  void reserve_offers() { ws->offers.reserve(2 * h); }
+  void reserve_offers() {
+    if (!ws->packets)
+      ws->offers.reserve(2 * h);
+  }
   bool share_workspace(const RankMemory &other) {
     if (std::tie(h, d, e, stride, capacity, upper) !=
         std::tie(other.h, other.d, other.e, other.stride, other.capacity,
                  other.upper))
       return false;
-    if (ws->gram.size() != other.ws->gram.size() ||
+    if (bool(ws->packets) != bool(other.ws->packets) ||
+        ws->gram.size() != other.ws->gram.size() ||
         ws->work.size() != other.ws->work.size() ||
         ws->eigen.size() != other.ws->eigen.size())
       return false;
@@ -436,7 +451,8 @@ public:
   size_t workspace_bytes() const {
     return bytes(ws->staged) + bytes(ws->factors) + bytes(ws->energy) +
            bytes(ws->residual) + bytes(ws->offers) + bytes(ws->plans) +
-           bytes(ws->gram) + bytes(ws->eigen) + bytes(ws->work);
+           bytes(ws->gram) + bytes(ws->eigen) + bytes(ws->work) +
+           (ws->packets ? ws->packets->bytes_used() : 0);
   }
 
   void reset() { std::fill(counts.begin(), counts.end(), 0); }
@@ -458,11 +474,28 @@ public:
           left ? left + i * d : nullptr, right ? right + i * d : nullptr);
       p.n = n;
       plan(p, i, r, norm, forecast(i));
-      stage(p, i, src);
+      if (ws->packets) {
+        auto &prices = *ws->packets;
+        if (p.rotate >= 0)
+          std::copy_n(x(p.rotate), d + e, prices.save());
+        stage(p, i, src);
+        if (p.rotate >= 0)
+          std::copy_n(prices.save(), d + e, x(p.rotate));
+        const uint8_t *offer = ws->staged.data() + i * stride;
+        prices.price(p, i, r, lower, key, value, slot(src), offer,
+                     offer + h * stride, ws->factors.data(),
+                     metric.empty() ? nullptr : metric.data() + i * d,
+                     k + i * d, ws->residual.data(), b ? b[i] : 1.f);
+      } else {
+        stage(p, i, src);
+      }
       src += r;
       total += n - p.drops;
     }
-    if (total > capacity) {
+    if (total > capacity && ws->packets) {
+      ws->packets->solve(ws->plans, total - capacity);
+      total = capacity;
+    } else if (total > capacity) {
       int need = total - capacity;
       if (need > int(ws->offers.size()))
         throw std::logic_error("no feasible allocation");

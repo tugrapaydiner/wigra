@@ -505,6 +505,120 @@ infeasible floors. A comparator using LAPACK receives no plane certificate.
 [The accounting code](bench/costs.py) also checks envelopes for direct
 matrices, periodic rounding and bounded attention.
 
+## Allocation after rounding
+
+The optional `packet` policy minimizes forecast loss **after encoding**.
+It retains the original candidate planes and donation indices so the only
+change at a matched pool size is how the candidates compete. It uses no
+future queries.
+
+### A counterexample to marginal sorting
+
+Consider one incoming factor with value direction $e_1$ and key coefficient
+$(0,1,1)^\top$. Let a diagonal transition turn that coefficient into
+$b=(0,3/5,4/5)^\top$ and add $e_1 e_2^\top$. Take identity weighting and a
+zero floor. The two key factors are orthogonal with equal norm, so the tie
+rule retains the incumbent when one column must be removed. In signed
+four-bit storage with a least-squares scale, $b$ is represented by
+$(43/370)(0,5,7)^\top$. The squared error is $\epsilon=1/1850$.
+Every other factor is exact. With zero, one and two removals the losses are
+$\epsilon,1+\epsilon,2$. The second marginal $1-\epsilon$ is strictly less
+than the first. Thus the exchange proof for the ideal planes no longer
+applies, even with exactly orthogonal value directions.
+
+### Pricing without a dense matrix
+
+Write $\langle X,Y\rangle_C=\operatorname{tr}(X^\top C Y)$ for the
+forecast inner product. After projecting the incoming write, let $b_i$ be
+the updated incumbent keys, $\widehat b_i$ their decoded versions, $u_i$
+the original decoded value directions and $w$ the residual innovation.
+Relative to storing only the updated incumbents, the common residual is
+
+$$
+E=\sum_i(b_i-\widehat b_i)u_i^\top+\beta k w^\top.
+$$
+
+For an affine update take $\beta=1$. The identity also holds when decoded
+columns of $U$ are no longer orthogonal, since $w$ is whatever remains
+after subtracting the projections used in the update. Define $P$ as the
+decoded new column's outer product, $I$ as the decoded incumbent it could
+replace, $T$ as the decoded rotated replacement and $D$ as a donor after
+rotation. For an innovation with an incumbent, the three residuals are
+
+$$
+E-P,\qquad E+I-T,\qquad E+I-T+D.
+$$
+
+If the rotated column is donated then $D=T$. With an empty head the second
+residual is just $E$. Without an innovation the alternatives are $E$ and
+$E+D$. Disallow unavailable choices. Expand the squares and cancel the
+common $\lVert E\rVert_C^2$. Each residual inner product needs only vector
+dots because
+$\langle xy^\top,uv^\top\rangle_C=(x^\top Cu)(y^\top v)$.
+Only four changed outer products can appear in any head. The native
+implementation scores these differences directly, then applies the same
+causal head scale to all differences. The trace reports unscaled loss
+relative to the fully expanded encoded state. Differences can have either
+sign. A negative value means that removing a rank reduced the error.
+
+### Exact allocation with two possible removals
+
+Fix the number of removals to the smallest that fits the pool after
+respecting the caps. This fixes total occupancy and excludes voluntarily
+discarding more columns just because rounding happens to favor it.
+Apply any compulsory removals. If ordinary offers suffice, forbid
+deferrals below the floor. Otherwise consume all ordinary offers before
+selecting the remaining deferrals. Subtract the new base cost of each
+head. Each remaining cost list is $(0)$, $(0,a)$ or $(0,a,b)$.
+
+**Proposition 3.** For any such real-valued lists, a minimum-cost
+allocation of exactly $K$ removals can be found in $O(H\log H)$ comparisons
+and $O(H)$ auxiliary space, including backtracking.
+
+*Proof.* Split each list with $b\ge 2a$ into two singles of costs $a$ and
+$b-a$. Sorting all single costs with the first removal first at a tie
+preserves feasibility. Keep the lists with $b<2a$ as pairs. Two partially
+used pairs cannot occur in an optimum. Replacing their first removals by
+both removals from the pair with smaller $a$ costs strictly less.
+
+Order the pairs by increasing total cost $b_i$, starting at index one.
+Let $B_p$ be the sum of the first $p$ totals and $B_0=0$. For $2p$ removals
+from pairs the optimum is $B_p$. For $2p+1$ it is
+
+$$
+\min\left(
+B_p+\min_{i>p} a_i,\quad
+B_{p+1}+\min_{i\le p}(a_i-b_i)
+\right),
+$$
+
+with missing options valued at infinity. Indeed, if the partially used
+pair lies outside the cheapest $p$, take all $p$ and add that first
+removal. If it lies inside, take the cheapest $p+1$ and undo its second
+removal. Prefix and suffix minima with their indices give all these costs
+in linear time after sorting. For each possible number of removals from
+pairs add the cheapest prefix of singles that reaches $K$. Record the
+best split and partial index. Reconstructing its choices is linear. ∎
+
+This result is exact for the prescribed menu and arithmetic in the reals.
+The [implementation](cpp/packet.h) forms the dots in FP32 and accumulates
+their products and the prefix sums in FP64. It need not find the best
+plane if the plane itself were optimized after rounding.
+
+For a diagonal metric the extra arithmetic allowance over $P(R)$ is
+
+$$
+R(5d_k+4d_v+8)+H(24(d_k+d_v)+256).
+$$
+
+Per incumbent this covers one more key decoding and up to four pairs of
+dots with preweighted atoms. The head allowance covers decoding and
+weighting these atoms, their mutual products and the innovation terms.
+As in the plane budget, comparisons and data movement are outside this
+count. Total update work is $O((R+H)(d_k+d_v)+H\log H)$, with no term
+depending on context length. The additional working arrays use
+$O(H+d_k+d_v)$ space. The carried state format is unchanged.
+
 ## One-action evaluation after packing
 
 For a saturated pool on a frozen trajectory, compare the selected action

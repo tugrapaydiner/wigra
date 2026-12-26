@@ -26,7 +26,7 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
     )
 
     def predictor(i):
-        if not name.startswith(("predict", "causal")):
+        if not name.startswith(("predict", "causal", "packet")):
             return None
         return stats["coef"][i], stats["gain"][i], stats["eps"]
 
@@ -84,7 +84,8 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             budget=heads * budget,
         )
     variant = re.fullmatch(
-        r"(shared|head|weighted|hybrid|branch|adaptive|causal|predict)([0-9]+)", name
+        r"(shared|head|weighted|hybrid|branch|adaptive|causal|predict|packet)([0-9]+)",
+        name,
     )
     if variant or name == "core":
         core = int(variant[2]) if variant else min(dim, budget // row_bytes(dim, 8))
@@ -106,14 +107,14 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
                 bits=8,
                 residual=style != "core",
                 compact=compact,
-                policy="fixed" if fixed else "wigra",
+                policy="fixed" if fixed else "packet" if style == "packet" else "wigra",
                 floor=floor,
                 cap=min(48, dim - core),
                 metric=None if style in ("shared", "head") else stats["full"][i],
                 quotas=quotas[f"{budget}_{core}"][i]
-                if style in ("branch", "adaptive", "causal")
+                if style in ("branch", "adaptive", "causal", "packet")
                 else (),
-                anchor=1 if style in ("adaptive", "causal") else 0,
+                anchor=1 if style in ("adaptive", "causal", "packet") else 0,
                 forecast=predictor(i),
                 max_products=allowance_ops,
             )
@@ -190,7 +191,7 @@ def score(model, ids):
 def calibration(data, methods, compact=False):
     suffix = "-compact" if compact else ""
     stats = dict(np.load(data / "calibration.npz"))
-    if any(s.startswith(("causal", "predict")) for s in methods):
+    if any(s.startswith(("causal", "predict", "packet")) for s in methods):
         stats.update(dict(np.load(data / "forecast.npz")))
     if set(methods) & {"step4", "dual4"}:
         stats.update(dict(np.load(data / "stepquant.npz")))
@@ -198,7 +199,7 @@ def calibration(data, methods, compact=False):
     if set(methods) & {"tuned", "anchored", "shrunk", "rebase_tuned"}:
         quotas.update(dict(np.load(data / "quotas.npz")))
     for name in methods:
-        match = re.fullmatch(r"(branch|adaptive|causal)([0-9]+)", name)
+        match = re.fullmatch(r"(branch|adaptive|causal|packet)([0-9]+)", name)
         if match:
             quotas.update(dict(np.load(data / f"quotas-{match[2]}{suffix}.npz")))
     return stats, quotas

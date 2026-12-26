@@ -247,3 +247,30 @@ python -m bench.suite "$DATA" "$OUT" bolt_replica
 python -m bench.evidence "$OUT" bolt_replica --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/cache_replication.json" bolt_pg bolt_replica
 ```
+
+### Pricing the encoded state
+
+Passing `policy="packet"` to `memory` or `subspace` prices the candidates
+after decoding and uses an [exact two-removal solver](THEORY.md#allocation-after-rounding).
+The sum of rank units is fixed before comparing the prices. The original
+plane rule and this extension share the carried state format.
+
+These comparisons are supplementary. At 2,304 bytes per head and 65,536
+products per head, the eight-head stream can carry 255 four-bit columns
+with the original rule or 235 with encoded prices. `capped4` uses the
+original rule with 235 slots, isolating the price change. Both eight-bit
+rules carry 135 slots. In RWKV, `packet16` uses the same core, frame, quota
+prior, trained sensitivity and 323 residual slots per layer as `causal16`.
+The report gives descriptive paired intervals. Positive stream differences
+favor the encoded prices. On RWKV a positive `causal16_advantage` favors
+the original prices.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" packet_stream packet_language packet_ledger packet_pg
+python -m bench.suite "$DATA" "$OUT" time_packet_stream time_packet memory_packet
+python -m bench.evidence "$OUT" packet_stream packet_language packet_ledger packet_pg \
+  time_packet_stream time_packet memory_packet --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/packet.json" \
+  stream_primary rwkv_primary rwkv_ledger rwkv_pg packet_stream packet_language \
+  packet_ledger packet_pg time_packet_stream time_packet memory_packet
+```

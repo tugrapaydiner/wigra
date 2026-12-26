@@ -31,7 +31,10 @@ def memory(
 ) -> RankMemory:
     """Build a streaming recurrence from a persistent state budget in bytes.
 
-    WIGRA and write_energy allocate dynamically. Fixed and spectral use
+    WIGRA and write_energy allocate dynamically. The packet policy prices
+    encoded candidates and solves for the exact number of removals. Its
+    trace reports the unscaled loss difference from retaining the full
+    encoded expansion, which can be negative. Fixed and spectral use
     equal quotas unless supplied. Rebase recycles a fixed-quota subspace.
     no_rotation restricts planes to their axes.
     An attained floor is protected. When several dormant heads start
@@ -66,7 +69,12 @@ def memory(
     if max_products is not None:
         if policy in ("rebase", "spectral"):
             raise ValueError("the plane envelope excludes matrix solvers")
-        ranks = min(ranks, capacity(heads, key_dim, value_dim, max_products))
+        ranks = min(
+            ranks,
+            capacity(
+                heads, key_dim, value_dim, max_products, packet=policy == "packet"
+            ),
+        )
     obj = RankMemory(
         heads,
         key_dim,

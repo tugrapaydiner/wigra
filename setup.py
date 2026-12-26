@@ -28,6 +28,7 @@ setup(
             depends=[
                 "cpp/codec.h",
                 "cpp/rank.h",
+                "cpp/packet.h",
                 "cpp/dense.h",
                 "cpp/packed.h",
                 "cpp/subspace.h",
@@ -37,6 +38,6 @@ setup(
             cxx_std=20,
             extra_compile_args=args,
             extra_link_args=link,
-        )
+        ),
     ]
 )

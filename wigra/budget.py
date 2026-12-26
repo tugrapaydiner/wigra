@@ -21,10 +21,20 @@ def core_products(heads, key_dim, value_dim, core, *, compact, conditioned):
     return heads * (update + frame + forecast)
 
 
-def capacity(heads, key_dim, value_dim, maximum):
+def packet_products(heads, key_dim, value_dim, ranks):
+    """Packed differences using at most four rank-one perturbations."""
+    return (
+        plane_products(heads, key_dim, value_dim, ranks)
+        + ranks * (5 * key_dim + 4 * value_dim + 8)
+        + heads * (24 * (key_dim + value_dim) + 256)
+    )
+
+
+def capacity(heads, key_dim, value_dim, maximum, *, packet=False):
     """Maximum pool under the product cap alone, excluding any fixed core."""
-    base = plane_products(heads, key_dim, value_dim, 0)
-    step = plane_products(heads, key_dim, value_dim, 1) - base
+    cost = packet_products if packet else plane_products
+    base = cost(heads, key_dim, value_dim, 0)
+    step = cost(heads, key_dim, value_dim, 1) - base
     if maximum < base + step:
         raise ValueError("arithmetic budget cannot hold a nonempty pool")
     return int((maximum - base) // step)

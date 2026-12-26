@@ -298,11 +298,14 @@ def analyze(directory, names):
         ("step_language", "rwkv_primary"),
         ("step_ledger", "rwkv_ledger"),
         ("step_pg", "rwkv_pg"),
+        ("packet_language", "rwkv_primary"),
+        ("packet_ledger", "rwkv_ledger"),
+        ("packet_pg", "rwkv_pg"),
     ):
         if name in tables and base in tables:
             unit_spec = specs[base]
             methods = specs[name]["args"]["methods"]
-            metric = "recall" if name == "step_ledger" else "nll"
+            metric = "recall" if name.endswith("_ledger") else "nll"
             y = matrix(tables[base], unit_spec, ["causal16"], metric)
             z = matrix(tables[name], unit_spec, methods, metric)
             diff = y - z if metric == "recall" else z - y
@@ -320,6 +323,25 @@ def analyze(directory, names):
                     for i, m in enumerate(methods)
                 },
             }
+    if {"stream_primary", "packet_stream"} <= tables.keys():
+        base = specs["stream_primary"]
+        y = matrix(tables["stream_primary"], base, ["wigra4", "wigra8"], "recall")
+        z = matrix(
+            tables["packet_stream"], base, ["packet4", "packet8", "capped4"], "recall"
+        )
+        diff = z[:, [0, 1, 0]] - np.column_stack((y, z[:, 2]))
+        ci = intervals(diff, 0.025, 100000, 38172, bounded=True)["envelope"]
+        extra["packet_stream"] = {
+            "metric": "recall",
+            "units": len(y),
+            "packet_advantage": {
+                m: {
+                    "mean": float(diff[:, i].mean()),
+                    "interval_95": ci[:, i].tolist(),
+                }
+                for i, m in enumerate(("wigra4", "wigra8", "capped4"))
+            },
+        }
     if {"bolt_pg", "bolt_replica"} <= tables.keys():
         extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:
