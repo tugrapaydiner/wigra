@@ -23,6 +23,15 @@ from .costs import bolt_products
 ALTERNATE = {"numpyguard", "numpyquota"}
 
 BASIS = {
+    "shapeguard": {"reserve": 0.9, "downstream": True, "shaping": 0.25},
+    "shaperate": {
+        "reserve": 0.9,
+        "downstream": True,
+        "policy": "prior",
+        "shaping": 0.25,
+    },
+    "flatguard": {"reserve": 0.9, "downstream": True, "shaping": 0.0},
+    "shapequota": {"policy": "fixed", "shaping": 0.25},
     "direction": {},
     "guarded": {"reserve": 0.9, "downstream": True},
     "guardrate": {"reserve": 0.9, "downstream": True, "policy": "prior"},

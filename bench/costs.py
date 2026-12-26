@@ -126,6 +126,9 @@ def bolt_products(method, length, observed, batch, steps, transformed, direct):
     if transformed:
         # Bound all direction methods by the most expensive live metric.
         encode += probes * (4 * n * d + d * d + d)
+        if method in ("shapeguard", "shaperate", "flatguard", "shapequota"):
+            # Project sensitivities at every token before summing directions.
+            encode += probes * n * d
     elif method in ("snap", "attention", "rdkv"):
         encode = 4 * probes * n * d
     elif method in ("wigra", "fixed", "mixed", "mass", "energy"):

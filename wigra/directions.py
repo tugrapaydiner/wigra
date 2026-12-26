@@ -152,15 +152,19 @@ class BasisKV(PackedKV):
         return [int(torch.count_nonzero(row.precision)) for row in self.rows.values()]
 
 
-def sensitivity(pair, q, synthesis, sinks):
+def sensitivity(pair, q, synthesis, sinks, shape=None):
     """First-order white-noise forecast, using the shared source's consumers."""
     obs = Observation.from_prefix(pair, q)
     p = obs.p[:, sinks:]
-    row_variance = (p.square() * (1 - p).square() * obs.leverage[:, sinks:]).sum(1)
+    partial = p.square() * (1 - p).square() * obs.leverage[:, sinks:]
+    row_variance = partial.sum(1)
     # One calibrated coefficient perturbs the key by its synthesis row.
-    key = row_variance @ (obs.q @ synthesis.T).square()
+    direction = (obs.q @ synthesis.T).square()
+    key = row_variance @ direction
     # The value transform is orthonormal in the smoothed output metric.
     value = p.square().sum().expand_as(key)
+    if shape is not None:
+        shape.extend([partial.T @ direction, p.square().sum(0)[:, None]])
     return key, value
 
 
@@ -177,6 +181,7 @@ def project(
     upper=6,
     downstream=False,
     reserve=0.0,
+    shaping=None,
 ):
     """Encode all global KV matrices under a single data-dependent budget."""
     n, d = next(iter(pairs.values())).shape[1:]
@@ -192,13 +197,18 @@ def project(
     available = budget - sum(x.nbytes for x in exact.values()) - 2 * len(pairs) * d * 5
     limit = available // (n // 8)
     features, importance = {}, []
+    sensitivity_map = [] if shaping is not None else None
     for layer, pair in pairs.items():
         if pair.shape != (2, n, d) or pair.dtype != torch.bfloat16:
             raise ValueError("expected equally sized BF16 pairs")
-        if policy in ("prospective", "fixed"):
+        if policy in ("prospective", "fixed") or shaping is not None:
             w = probes[layer].shape[0]
             slopes = sensitivity(
-                pair, probes[layer], transform[layer, 0]["synthesis"], sinks
+                pair,
+                probes[layer],
+                transform[layer, 0]["synthesis"],
+                sinks,
+                sensitivity_map,
             )
         for j, x in enumerate(pair.float()):
             key = layer, j
@@ -233,6 +243,15 @@ def project(
         key: Directions(n, *features[key], bits, upper)
         for key, bits in zip(features, levels, strict=True)
     }
+    if sensitivity_map is not None:
+        from .shaping import refine, weights
+
+        for (key, row), power in zip(rows.items(), sensitivity_map, strict=True):
+            penalty = weights(power, shaping, n, sinks).expand(d, n)
+            z = features[key][2]
+            for b, codes in row.groups.items():
+                ids = row.precision == b
+                row.groups[b] = refine(codes, z[ids], penalty[ids])
     packed = BasisKV(rows, exact)
     if packed.nbytes > budget:
         raise ArithmeticError("basis payload exceeds budget")

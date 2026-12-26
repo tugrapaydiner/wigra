@@ -9,7 +9,14 @@ import numpy as np
 
 from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, paired_time, service
-from .suite import PIVOT_TABLES, catalog, parse_runs, pivot_protocol, protocol
+from .suite import (
+    PIVOT_TABLES,
+    catalog,
+    parse_runs,
+    pivot_protocol,
+    protocol,
+    shape_protocol,
+)
 
 
 def ratio(rows, num, den):
@@ -333,6 +340,31 @@ def risk_analysis(tables, specs):
     return result
 
 
+def fidelity_tradeoff(plan, rows):
+    """Post hoc language modeling contrasts for the cache fidelity experiment."""
+    endpoint = plan["primary"]["bolt_primary"]
+    methods = [*endpoint["controls"], "dense"]
+    x = matrix(
+        rows, plan["suites"]["bolt_primary"], [endpoint["method"], *methods], "nll"
+    )
+    delta = x[:, 1:] - x[:, :1]
+    # Keep all original controls, including those with poor dense fidelity.
+    bands = intervals(delta, 0.05 / (2 * len(methods)), 100000, 42972, bounded=False)
+    return {
+        "method": endpoint["method"],
+        "units": len(x),
+        "controls": {
+            name: {
+                "nll_advantage": float(delta[:, i].mean()),
+                "interval_95_family": bands["envelope"][:, i].tolist(),
+                "lower_control_nll": int((delta[:, i] < 0).sum()),
+                "ties": int((delta[:, i] == 0).sum()),
+            }
+            for i, name in enumerate(methods)
+        },
+    }
+
+
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
@@ -375,6 +407,8 @@ def analyze(directory, names):
             ["causal16", "branch16", "branch24"],
         )
     extra = {}
+    if "bolt_primary" in tables:
+        extra["bolt_nll"] = fidelity_tradeoff(plan, tables["bolt_primary"])
     if "risk" in tables:
         extra["risk"] = risk_analysis(tables, specs)
     if set(PIVOT_TABLES) <= tables.keys():
@@ -497,6 +531,37 @@ def analyze(directory, names):
             for name in dimensions(specs["time_unpack"])[2]
             if not name.startswith("paired_")
         }
+    if {"bolt_pg", "shape_pg"} <= tables.keys():
+        native, refined = tables["bolt_pg"], tables["shape_pg"]
+        for unit in dimensions(specs["shape_pg"])[0]:
+            for shaped, original in (
+                ("dense", "dense"),
+                ("shapeguard", "guarded"),
+                ("shaperate", "guardrate"),
+                ("flatguard", "guarded"),
+                ("shapequota", "quota"),
+            ):
+                a = refined[unit, "pg", shaped]
+                b = native[unit, "pg", original]
+                fields = (
+                    "ranks",
+                    "bitplanes",
+                    "global_bytes",
+                    "prefix_bytes",
+                    "decode_bytes",
+                    "tokens",
+                )
+                if shaped == "dense":
+                    fields += ("correct", "nll_sum")
+                require(
+                    all(a[k] == b[k] for k in fields), "different prefix or allocation"
+                )
+        plan_cache = shape_protocol()
+        combined = native | refined
+        extra["shape_pg"] = assess(
+            plan_cache, "shape_pg", combined, tables.get("time_shape")
+        )
+        extra["kivi_pg"] = assess(plan_cache, "kivi_pg", combined)
     if {"bolt_pg", "bolt_replica"} <= tables.keys():
         extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:

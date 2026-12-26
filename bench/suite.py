@@ -63,6 +63,40 @@ def pivot_protocol():
     }
 
 
+SHAPE_METHODS = ("shapeguard", "shaperate", "shapequota", "flatguard", "kivi64")
+
+
+def shape_protocol():
+    """Joint PG-19 family for Bolt fidelity and the separate NLL check."""
+    base = protocol()
+    replication = base["suites"]["bolt_pg"]
+    controls = [*replication["args"]["methods"], *SHAPE_METHODS[1:]]
+    return {
+        "inference": {
+            **base["inference"],
+            "alpha": 0.01,
+            "seed": 84293,
+            "replicates": 400000,
+        },
+        "primary": {
+            "shape_pg": {
+                "method": SHAPE_METHODS[0],
+                "controls": controls,
+                "metric": "kl",
+                "margin": 0.05,
+                "timing": "time_shape",
+            },
+            "kivi_pg": {
+                "method": "kivi64",
+                "controls": ["guarded"],
+                "metric": "nll",
+                "margin": 0.0,
+            },
+        },
+        "suites": {"shape_pg": replication, "kivi_pg": replication},
+    }
+
+
 def catalog():
     """Add the follow-up and supplementary comparisons to the frozen program."""
     experiments = protocol()["suites"]
@@ -141,6 +175,17 @@ def catalog():
         "runner": "timing",
         "args": {**control, "methods": [*methods, *("paired_" + m for m in methods)]},
     }
+    family = shape_protocol()["primary"]["shape_pg"]
+    for name, parent, methods in (
+        ("shape_pg", "bolt_pg", list(SHAPE_METHODS)),
+        ("time_shape", "time_bolt", [family["method"], *family["controls"]]),
+        ("memory_shape", "memory_bolt", list(SHAPE_METHODS)),
+    ):
+        source = experiments[parent]
+        experiments[name] = {
+            "runner": source["runner"],
+            "args": {**source["args"], "methods": methods},
+        }
     return experiments
 
 

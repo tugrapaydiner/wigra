@@ -427,6 +427,49 @@ and Hamming methods exercise unchanged paths. The supplementary report
 gives paired service ratios and pointwise median intervals. These timings
 are separate from the primary service checks.
 
+### Follow-up on Bolt
+
+The original Bolt fidelity experiment fixes dense-to-compressed KL as
+its endpoint. The report also compares held-out next-token loss with all
+20 controls and dense inference. This exploratory analysis uses paired
+article means, a separate 95% family across 21 comparisons, 100,000
+bootstrap draws and the same Student and bootstrap envelope. A positive
+difference favors `guarded`.
+
+The [PG-19 follow-up](bench/suite.py) specifies two checks before scoring
+books. The [weighted refinement](THEORY.md#repricing-individual-token-errors)
+tries two alternative encodings for each retained direction. It uses
+the prefix sensitivity at each token to choose the codes. The experiments
+share the 100 books used for replication. Each uses a 1,024-token prefix
+and 64 predictions.
+
+* Does `shapeguard` reduce mean divergence by at least 5% versus each
+  of 18 bounded controls? These include all 14 original PG-19 methods,
+  `kivi64`, and three controls for the refinement. Compare service time
+  against the best observed control in a new randomized trial, using
+  the original 5% allowance.
+* Does `kivi64` have lower mean next-token loss than `guarded`? This
+  quality contrast has zero margin. A positive value favors `kivi64`.
+
+The 19 comparisons use one 99% family, tail probability $0.01/38$ and
+400,000 paired book resamples. This family is separate from the primary
+study and the recurrent follow-up. There is no pooled coverage claim.
+The high-level service check applies only to the first question.
+
+`shaperate` omits live query prices from the bit allocation but uses
+them to refine the resulting codes. `shapequota` fixes each matrix's
+share and refines the within-matrix allocation. `flatguard` retains
+the live allocation and gives equal weight to all compressed tokens
+during refinement. The report verifies that each new method keeps
+the same byte count, rank and bit totals as its unrefined counterpart.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" shape_pg
+python -m bench.suite "$DATA" "$OUT" time_shape memory_shape
+python -m bench.evidence "$OUT" shape_pg time_shape memory_shape --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/shape.json" bolt_pg shape_pg time_shape memory_shape
+```
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

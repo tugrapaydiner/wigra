@@ -1009,6 +1009,58 @@ It ranks the reduction in these single-row losses summed over observations.
 The approach treats different errors as additive. They can interact in a
 shared softmax, so this is a proxy for a whole block.
 
+### How the cache comparisons spend the budget
+
+Each comparison uses the same global sources after rotary embedding. The
+nominal rate applies to the combined key and value payload, including the
+metadata needed to decode it. The methods below adapt the published ideas
+to a completed, immutable prefix. All continuation tokens remain exact.
+The [encoder](bench/bolt_eval.py) selects the following policies.
+
+* **KIVI.** Use [asymmetric two-bit groups](https://arxiv.org/abs/2402.02750)
+  over tokens per key channel and over channels per value token. Each
+  group of $g$ elements pays for an FP16 offset and step, giving $2+32/g$
+  bits per element. Spend the remaining capacity on a recent BF16 segment
+  rounded down to whole groups. At 1,024 tokens and 3.125 bits per
+  element, neither the 32 nor 64 setting can afford a complete exact
+  group. They use 1,179,648 and 983,040 bytes respectively. The suffix
+  denotes group size.
+* **Rotated scalars.** The [TurboQuant-MSE](https://arxiv.org/abs/2504.19874)
+  comparison uses a seeded Haar rotation and spherical Lloyd–Max levels.
+  Each row stores one FP16 norm and packed codes. The centered variant
+  replaces the rotation with a signed Hadamard transform after centering
+  and scaling each channel. Both channel statistics count. Use spare
+  bytes to retain recent rows exactly, or the first rows in the variants
+  with `sink` in the name.
+* **Mixed precision.** The [RDKV](https://arxiv.org/abs/2605.08317)
+  [implementation](wigra/rate.py) prices value rows by attention mass
+  smoothed over five positions. It prices key channels by the product of
+  key and query column norms. Retained values determine the key rows.
+  For each matrix, measure normalized squared reconstruction error at
+  2, 4 and 8 bits. Also allow deletion and BF16. Search for a feasible
+  Lagrange price, then spend the remainder on upgrades by gain per byte.
+  This is a heuristic for the discrete problem. Tags, offsets, scales and
+  padding count.
+* **Joint rank and precision.** The [KV-COBRA](https://arxiv.org/abs/2609.24298)
+  [adaptation](wigra/spectral.py) scores centered training eigenvectors by
+  energy, also multiplying key energy by projected query power. Optimize
+  keys and values separately by dynamic programming. A matrix retaining
+  $r$ directions at $b$ bits receives the sum of its top $r$ weights
+  times $1-4^{-b}/12$. Ranks are multiples of eight and widths run from
+  two to six. Each matrix retains the first four rows exactly, an FP16
+  mean and an FP16 RMS per remaining row. An orthogonal transform spreads
+  the coefficients before uniform scalar quantization. A separate page
+  reference fits an SVD on each group of 128 rows, paying for both FP16
+  factors. Its decomposition cost is outside the compute envelope.
+* **Token retention.** [SnapKV](https://arxiv.org/abs/2404.14469) motivates
+  retaining the 16 observation positions and ranking earlier positions
+  by summed prefix attention with a width-five maximum filter. A control
+  omits filtering. The [StreamingLLM](https://arxiv.org/abs/2309.17453)
+  variant keeps four initial positions and fills the balance with recent
+  positions. Each retained pair costs $4d$ bytes. The keys already encode
+  their original positions. Future queries can see all retained pairs,
+  so the reader requires no position list.
+
 ### Pricing feature directions
 
 Separate the first four rows, which will be kept exactly. Center the remaining
@@ -1064,6 +1116,71 @@ the largest feasible benefits optimize this separable objective. For a
 protected share, first take the best upgrades up to each matrix's floor,
 then pool the remainder. This is exact for the proxy and the reserved
 metadata. It gives no guarantee for language-model KL.
+
+### Repricing individual token errors
+
+Allocating bits by direction treats the coefficient error as white over
+positions. The [refinement](wigra/shaping.py) keeps the rank and precision
+of every direction fixed after allocation. Within each direction, it
+lets a token with high estimated interference draw more of the available
+accuracy.
+
+Let $x$ be one row of transformed features, indexed by token. Zero the
+entries for the exact initial tokens. Before summing the observed costs
+over tokens, save the price at token $i$ and direction $j$,
+
+$$
+h_{ij}^{K}=\sum_a p_{ai}^2(1-p_{ai})^2
+\lVert v_i-y_{a,-i}\rVert^2(q_a^\top b_j)^2,\qquad
+h_i^{V}=\sum_a p_{ai}^2.
+$$
+
+Here $a$ indexes observed prefix queries and $b_j$ is the synthesis
+direction. The value price uses the same whitened output approximation
+as the direction allocator. Divide the prices by their mean over the
+non-exact tokens, with a denominator floor of $10^{-26}$. Blend one
+part of this ratio with three parts of unit weight and cap the result
+at two. Set the exact token weights to zero and renormalize to unit mean
+over all positions. Write $W$ for the resulting diagonal matrix.
+
+For the signed orthogonal Hadamard transform $T$, take the current
+decoded coefficient vector $c$ and $d=T^\top c$. Use the separable
+loss $E(c)=(d-x)^\top W(d-x)$.
+
+**Proposition 8.** For fixed scale, an optimal change of code at any one
+coordinate $j$ is to take the closest allowed level to
+$c_j-[TW(d-x)]_j$.
+
+*Proof.* The squared entries of $T$ are all $1/n$. Every diagonal entry
+of $TWT^\top$ is therefore the mean weight, one. A change $u$ at position
+$j$ changes the objective by exactly $2u[TW(d-x)]_j+u^2$. Completing
+the square gives the stated rule. ∎
+
+Changing every coordinate at once introduces cross terms. Form two
+proposals by quantizing
+
+$$
+T\bigl[x-\alpha(W-I)(d-x)\bigr],\qquad \alpha\in\{1/2,1\}.
+$$
+
+The second uses all the one-coordinate optima simultaneously. The first
+shrinks the weight changes halfway toward uniform. For the original
+codes and each proposal, also try multiplying the scale by
+$d^\top W x/(d^\top Wd)$ using the reconstruction for those codes.
+The implementation floors the denominator, clips to the nonnegative
+FP16 range, rounds the scale and evaluates the actual decoded vector.
+It retains a change only on a strict reduction in measured row loss.
+This protects the separable surrogate. Errors in the attention logits,
+their cross terms and the loss at the model output can all increase.
+
+The token prices require at most $56\cdot16nd$ additional matrix
+products counted as scalar multiplies. This brings the total bound to
+4,194,762,752 at length 1,024, below $16nd^2=4{,}294{,}967{,}296$.
+The candidate search adds a constant number of scalar quantizations,
+scale fits and $O(n\log n)$ transforms per active direction. These
+operations are outside the matrix-product count. The timings include
+them. Static tables, the number of scale entries, precision tags and
+packed code lengths are unchanged.
 
 ### Storage and direct reads
 
