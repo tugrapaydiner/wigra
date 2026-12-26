@@ -651,6 +651,45 @@ python -m bench.carry_report "$OUT/numerics" --books "$CLEAN" \
   --output "$OUT/numerics/summary.json"
 ```
 
+### Sensitivity to CPU build flags
+
+The [build comparison](bench/portability.py) repeats the complete
+three-policy `pivot_pg` table on 100 books. Both builds use GCC 14.2,
+the same machine, two PyTorch threads and the same measurement
+source at `b807261`. The portable build omits `-march=native`
+and `-mprefer-vector-width=256`. Both use `-ffp-contract=fast`.
+The intervention changes code generation for the extension. It cannot
+isolate a particular instruction or numerical operation.
+
+Use one 99% family of nine paired comparisons. For each policy,
+subtract portable loss from native loss. For each control, subtract
+`causal16x8` loss from control loss in each build. Finally, subtract
+each native advantage from its portable counterpart. All differences
+use book means in nats per token. Take the outer interval of paired
+Student and bootstrap bounds with 250,000 whole-book resamples.
+An interval strictly inside $\pm\log(1.005)$ establishes agreement
+within the chosen factor of 1.005 on the perplexity or ratio scale.
+These follow-up comparisons leave the original quality decision intact.
+
+To repeat the portable build, use absolute paths for `DATA` and a
+new output directory `DEST`. Extract the pinned sources separately to
+avoid reusing an extension from another build. The engine name
+`native` in both tables selects C++ instead of NumPy.
+
+```sh
+mkdir -p "$DEST/source"
+git archive b807261 | tar -xf - -C "$DEST/source"
+(
+  cd "$DEST/source"
+  unset WIGRA_NATIVE
+  python setup.py build_ext --inplace
+  python -m bench.suite "$DATA" "$DEST/raw" pivot_pg
+)
+python -m bench.evidence "$DEST/raw" pivot_pg --export "$DEST/portable"
+python -m bench.portability "$DEST/portable" --baseline results \
+  --output "$DEST/portable/summary.json"
+```
+
 ### Which intervention accounts for the gain?
 
 The WikiText results motivated a separate analysis of two ordered
