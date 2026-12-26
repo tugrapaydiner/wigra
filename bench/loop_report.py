@@ -28,6 +28,7 @@ from .loop_cost import (
     resources,
     state_bytes,
 )
+from .loop_effects import EFFECTS, INFERENCE, METRICS, ceilings, interventions
 from .loop_tasks import TAIL, audit
 
 SCORES = [
@@ -299,6 +300,8 @@ def quality(directory):
                 for c, p in methods(task)
             }
 
+    result["effects"] = interventions(rows, papers)
+    result["ceilings"] = ceilings(rows, papers)
     result["replication"] = replication(
         directory / "replica.csv", rows, plan["replica_papers"]
     )
@@ -410,6 +413,11 @@ def analyze(directory):
 def records(directory):
     return {
         "protocol": protocol(),
+        "interventions": {
+            "contrasts": {k: list(v) for k, v in EFFECTS.items()},
+            "metrics": list(METRICS),
+            "inference": INFERENCE,
+        },
         "inputs": {
             key: {"repository": ASSETS[key][0], "revision": ASSETS[key][1]}
             for key in ("bolt", "wiki", "papers")
@@ -430,6 +438,7 @@ def records(directory):
 def verify(directory, data=None, *, history=False):
     manifest = json.loads((directory / "manifest.json").read_text())
     revision = manifest.pop("measurement_revision")
+    analysis = manifest.pop("analysis_revision")
     overlap = manifest.pop("overlap")
     require(
         overlap["papers"] == len(protocol()["papers"])
@@ -439,30 +448,45 @@ def verify(directory, data=None, *, history=False):
     )
     fits = manifest.pop("fits")
     require(set(fits) == set(FITS), "different calibration inventory")
-    for value in (revision, *fits.values()):
+    for value in (revision, analysis, *fits.values()):
         require(re.fullmatch("[0-9a-f]{64}", value), "invalid source or fit digest")
     compare(manifest, records(directory), "manifest")
     if history:
         root = Path(__file__).resolve().parents[1]
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", revision, "HEAD"],
-            cwd=root,
-            check=True,
-        )
-        for file in (
-            "bench/loop_eval.py",
-            "bench/loop_tasks.py",
-            "bench/loop_cost.py",
-            "bench/loop_timing.py",
-            "bench/anchor.py",
-            "wigra/loop.py",
-            "wigra/bolt.py",
-        ):
+
+        def trace(start, end, files):
             subprocess.run(
-                ["git", "diff", "--exit-code", "--quiet", revision, "HEAD", "--", file],
+                ["git", "merge-base", "--is-ancestor", start, end],
                 cwd=root,
                 check=True,
             )
+            subprocess.run(
+                ["git", "diff", "--exit-code", "--quiet", start, "HEAD", "--", *files],
+                cwd=root,
+                check=True,
+            )
+
+        trace(
+            revision,
+            analysis,
+            (
+                "bench/loop_eval.py",
+                "bench/loop_replica.py",
+                "bench/loop_tasks.py",
+                "bench/loop_cost.py",
+                "bench/loop_timing.py",
+                "bench/anchor.py",
+                "bench/bolt_eval.py",
+                "bench/bolt_replica.py",
+                "wigra/loop.py",
+                "wigra/bolt.py",
+            ),
+        )
+        trace(
+            analysis,
+            "HEAD",
+            ("bench/loop_report.py", "bench/loop_effects.py", "bench/inference.py"),
+        )
     if data:
         compare(audit(data), overlap, "overlap")
         for name in FITS:

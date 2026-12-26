@@ -1932,3 +1932,41 @@ can therefore miss cancellation or underestimate the loss by a factor
 of two even with the two correct marginal energies. The visit substitution
 is a testable proxy for the live component, without a claim of optimality
 for the final logits.
+
+### Limits of selecting a depth schedule
+
+Fix a prefix codec with all nine schedules. Hold the numerical
+predictions for a finite set of questions fixed. The selector can choose
+one recorded answer per question. It cannot change the codec, combine
+logits or request a new forward path. Let $U_d$ be the questions answered
+correctly by at least one schedule of at most $d$ layer calls. Thus
+$U_{35} \subseteq U_{40}$. Suppose at most $B$ questions can use a
+40-call schedule. Then the number of hits is at most
+
+$$
+|U_{35}|+\min\{B, |U_{40}\setminus U_{35}|\}.
+$$
+
+Each extra pass can rescue at most one previously uncovered question.
+A selector with the labels can attain the bound by using cheap successes
+first, then choosing distinct additional successes. Every causal selector
+in this class satisfies the same inequality, including randomized ones
+for every realization of their choices.
+
+Now require all eight questions of one kind on paper $i$ to use the same
+schedule. Let $h_{id}$ be the best single-schedule hit count at cap $d$.
+If at most $b$ papers can use a 40-call schedule, sort the nonnegative
+gains $g_i=h_{i,40}-h_{i,35}$ from largest to smallest. The corresponding
+sharp upper bound with the labels available is
+
+$$
+\sum_i h_{i,35} + \sum_{j=1}^{b} g_{(j)}.
+$$
+
+An exchange of a smaller chosen gain for a larger omitted one improves
+the objective, which proves optimality. Evaluate direct and file questions
+separately. The [calculation](bench/loop_effects.py) needs one pass over
+the masks and a sort over papers. These are empirical bounds on selection
+over recorded answers. They have no sampling guarantee. They exclude the
+cost of choosing a path and do not assume regrouping a BF16 batch gives
+identical outputs.

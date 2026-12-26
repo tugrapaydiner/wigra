@@ -1234,6 +1234,36 @@ parameter tensors, including addressable file-backed weights. It differs
 from resident memory. It excludes 35 BF16 scalar buffers, one per layer.
 Static bytes count numerical tables and gates.
 
+#### What changes when a layer is used twice?
+
+The [intervention analysis](bench/loop_effects.py) uses the same 128
+paper clusters. Its 12 comparisons have four outcomes each. Higher
+utility means higher direct recall, higher file recall, a larger file
+minus direct difference or lower full-vocabulary loss. A shift in the
+difference can come from a drop in direct recall. It does not by
+itself show improved reasoning.
+
+With the guarded codec, separate the 35-call change into replacing a
+block, fitting the gate and repricing the cache. Separate the 40-call
+change into repeating a block and damping the residuals. Compare order
+at each depth using identical layer multisets, and compare per-layer
+with whole-block damping. Finally, compare the gains from the anchored
+and damped paths over stock under guarded compression with those under
+dense KV and the prior-only codec. These last four contrasts hold
+the path fixed across codecs.
+
+Use a separate 99% family over 48 two-sided contrasts, with 300,000
+whole-paper bootstrap resamples, Student intervals and the same bounded
+betting interval for recall. Each difference across question types or
+codecs doubles the support radius before normalization. These intervals
+do not change the four depth decisions.
+
+The [routing ceilings](THEORY.md#limits-of-selecting-a-depth-schedule)
+give credit if any eligible path recovers the answer. They also report
+the best achievable hit count when all eight questions of one kind in
+a paper must use the same path. These bounds use the answers and apply
+to the recorded outputs only.
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
