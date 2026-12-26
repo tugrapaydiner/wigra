@@ -770,6 +770,39 @@ accurate lookup rules here. The calculation covers random noise only.
 Recompute the bounds in rational arithmetic with
 `python -m bench.isotropic`.
 
+### Diagnosing obsolete answers on Bolt
+
+The descriptive [overwrite replay](bench/overwrite.py) reuses the 40
+two-write prefixes from the primary recall comparison. It asks whether a
+wrong answer is the previous letter for that record or an unrelated one.
+The three policies are dense attention, WIGRA and the best primary recall
+control. This analysis was motivated by the observed errors.
+
+For every policy, encode the full 2,048-token prefix once. Evaluate the
+intact cache, then separately delete the 16 old or the 16 new letter
+positions from each global key and value matrix after reconstruction.
+Keep the original rotary positions, all other contextual representations
+and the local windows. The two deletions use the same number of rows.
+The diagnostic uses privileged record boundaries. It does not measure
+the performance of an implementable eviction policy. Other tokens may
+still carry information from the deleted entries.
+
+The [choice scorer](bench/bolt_eval.py) breaks ties among candidate
+letters in alphabetical order. Full-vocabulary scoring breaks ties by
+token ID. A correct full-vocabulary choice can therefore lose a tie in
+the restricted comparison.
+
+The two masks record correct and obsolete choices among 26 letters.
+The report also gives the mean log probability ratio of the latest to
+the old letter, and the mean probability of the latest after restricting
+each prediction to those two choices. Verify the intact choices and
+losses against the original run by analyzing both tables together.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" bolt_overwrite
+python -m bench.report "$OUT" overwrite.json bolt_recall bolt_overwrite
+```
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

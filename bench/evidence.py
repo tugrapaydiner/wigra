@@ -39,6 +39,7 @@ FIELDS = {
     "continuation": "split unit mode method length steps full_nll full_correct block_nll single_nll block_kl single_kl layout_kl block_agree single_agree layout_agree block_max single_max",
     "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
     "routing": "seed case method budget probes hits hot hot_hits far far_hits state products workspace static active_max early_gap middle_gap late_gap",
+    "overwrite": "unit case method tokens answers nll_sum obsolete stale_nll_sum latest_probability_sum",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
     "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
     "planes": "seed case decisions wigra_cost wigra_future star_cost star_future matching_cost matching_future complete_cost complete_future",
@@ -87,6 +88,9 @@ def dimensions(spec):
         units = range(opts["rounds"])
     elif runner == "footprint":
         units = [0]
+    elif runner == "overwrite":
+        units = BOLT[opts["length"]]
+        strata = ["intact", "drop_old", "drop_new"]
     elif runner == "bolt_eval":
         methods = ["dense", *methods]
         strata = opts["tasks"]
@@ -115,7 +119,7 @@ def key(row):
 
 
 def value(k, x):
-    if k in CATEGORICAL or k == "answers":
+    if k in CATEGORICAL or k in ("answers", "obsolete"):
         return x
     if not x:
         return None
@@ -269,7 +273,7 @@ def validate(row, runner, opts):
                     and row[label + "_agree"] == n,
                     "invalid dense continuation",
                 )
-    if "tokens" in row:
+    if runner in ("recurrent", "ledger", "bolt_eval"):
         n = row["tokens"]
         require(0 <= row["correct"] <= n, "correct count")
         if runner == "recurrent":
@@ -328,6 +332,19 @@ def validate(row, runner, opts):
         require(
             row["error_sum"] >= 0 and abs(row["cosine_sum"]) <= row["probes"] + 1e-3,
             "invalid stream error",
+        )
+    elif runner == "overwrite":
+        latest, stale = row["answers"], row["obsolete"]
+        require(
+            row["tokens"] == 4
+            and len(latest) == len(stale) == 4
+            and not set(latest + stale) - {"0", "1"}
+            and all(a != "1" or b != "1" for a, b in zip(latest, stale, strict=True))
+            and min(row["nll_sum"], row["stale_nll_sum"]) >= 0
+            and latest.count("1") * 0.5
+            <= row["latest_probability_sum"]
+            <= 4 - stale.count("1") * 0.5,
+            "inconsistent old and new answers",
         )
     elif runner == "routing":
         resource(row, "streams", {"heads": 8, "budget": 2304})

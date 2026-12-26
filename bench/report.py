@@ -48,6 +48,19 @@ def summary(rows, runner):
             width_agreement=ratio(rows, "rank_matches", "rank_entries"),
             mean_squared_difference=ratio(rows, "squared_difference", "probes"),
         )
+    elif runner == "overwrite":
+        n = sum(row["tokens"] for row in rows)
+        latest = sum(row["answers"].count("1") for row in rows)
+        stale = sum(row["obsolete"].count("1") for row in rows)
+        result.update(
+            tokens=n,
+            latest=latest,
+            obsolete=stale,
+            other=n - latest - stale,
+            latest_log_odds=ratio(rows, "stale_nll_sum", "tokens")
+            - ratio(rows, "nll_sum", "tokens"),
+            latest_probability=ratio(rows, "latest_probability_sum", "tokens"),
+        )
     elif runner == "routing":
         result.update(
             **keep("state", "products", "workspace", "static"),
@@ -666,6 +679,20 @@ def analyze(directory, names):
     retained = retention(tables, specs)
     if retained:
         extra["retained_bytes"] = retained
+    if {"bolt_overwrite", "bolt_recall"} <= tables.keys():
+        for (unit, case, m), row in tables["bolt_overwrite"].items():
+            if case == "intact":
+                observed = tables["bolt_recall"][unit, "overwrite", m]
+                require(
+                    row["answers"] == observed["answers"]
+                    and math.isclose(
+                        row["nll_sum"],
+                        observed["nll_sum"],
+                        rel_tol=1.0e-7,
+                        abs_tol=1.0e-7,
+                    ),
+                    "overwrite replay differs from the original",
+                )
     if "routing" in tables:
         extra["routing"] = routing_effects(tables["routing"], specs["routing"])
     if "load_replication" in tables:

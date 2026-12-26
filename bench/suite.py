@@ -24,6 +24,7 @@ RUNNERS = {
     "pricing",
     "ledger",
     "bolt_eval",
+    "overwrite",
     "timing",
     "footprint",
 }
@@ -296,6 +297,17 @@ def catalog():
             "first": 1059231,
             "count": 1536,
             "methods": ["wigra4", "fixed4", "write4", "hamming1"],
+        },
+    }
+    recall = experiments["bolt_recall"]["args"]
+    experiments["bolt_overwrite"] = {
+        "runner": "overwrite",
+        "args": {
+            **{
+                k: recall[k]
+                for k in ("split", "threads", "bits", "length", "seed", "obs")
+            },
+            "methods": ["dense", "guarded", "kivi32"],
         },
     }
     return experiments
