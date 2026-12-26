@@ -101,6 +101,24 @@ def summary(rows, runner):
                 for k in ("hits", "center", "safe_10", "safe_20", "survived")
             },
         )
+    elif runner == "continuation":
+        result.update(
+            steps=sum(r["steps"] for r in rows),
+            **{
+                k: ratio(rows, k, "steps")
+                for k in (
+                    "block_nll",
+                    "single_nll",
+                    "block_kl",
+                    "single_kl",
+                    "layout_kl",
+                    "block_agree",
+                    "single_agree",
+                    "layout_agree",
+                )
+            },
+            **{k: max(r[k] for r in rows) for k in ("block_max", "single_max")},
+        )
     elif runner == "risk":
         fields = ("free", "pool", "occupied", "widths", "policy", "observed")
         result.update(
@@ -179,6 +197,19 @@ def timing(rows, method):
     }
     if selected[0]["mode"] != "codec":
         result["service_ms"] = service(rows, method) * 1e-6
+        # Truncate the actual timed continuation. Longer contexts and
+        # later positions would need a new measurement.
+        start = np.array([r["prefill_ns"] + r["encode_ns"] for r in selected])
+        elapsed = np.cumsum([r["step_ns"] for r in selected], axis=1) + start[:, None]
+        result["service_by_length_ms"] = {
+            str(k): float(np.median(elapsed[:, k - 1] / k) * 1e-6)
+            for k in sorted({1, 4, 8, 16, 32, 64, steps.shape[1]})
+            if k <= steps.shape[1]
+        }
+        require(
+            result["service_by_length_ms"][str(steps.shape[1])] == result["service_ms"],
+            "different full-length service estimates",
+        )
     if selected[0]["batch_ns"] is not None:
         n = selected[0]["length"]
         if selected[0]["mode"] == "affine":
@@ -524,13 +555,6 @@ def analyze(directory, names):
                 row["hits"] == other["hits"] and row["probes"] == other["probes"],
                 "different original retrieval scores",
             )
-    if "time_unpack" in tables:
-        rows = tables["time_unpack"]
-        extra["unpack_ratio"] = {
-            name: paired_time(rows, "paired_" + name, name)
-            for name in dimensions(specs["time_unpack"])[2]
-            if not name.startswith("paired_")
-        }
     if {"bolt_pg", "shape_pg"} <= tables.keys():
         native, refined = tables["bolt_pg"], tables["shape_pg"]
         for unit in dimensions(specs["shape_pg"])[0]:
@@ -562,6 +586,26 @@ def analyze(directory, names):
             plan_cache, "shape_pg", combined, tables.get("time_shape")
         )
         extra["kivi_pg"] = assess(plan_cache, "kivi_pg", combined)
+    for mode in ("rwkv", "bolt"):
+        name, origin = "decode_" + mode, mode + "_pg"
+        if name in tables and origin in tables:
+            scope = "" if mode == "rwkv" else "pg"
+            for (unit, _, method), row in tables[name].items():
+                if method in ("stock", "torch"):
+                    continue
+                earlier = tables[origin][unit, scope, method]
+                require(
+                    row["full_correct"] == earlier["correct"]
+                    and math.isclose(row["full_nll"], earlier["nll_sum"], rel_tol=1e-7),
+                    "inconsistent block execution",
+                )
+    if "time_unpack" in tables:
+        rows = tables["time_unpack"]
+        extra["unpack_ratio"] = {
+            name: paired_time(rows, "paired_" + name, name)
+            for name in dimensions(specs["time_unpack"])[2]
+            if not name.startswith("paired_")
+        }
     if {"bolt_pg", "bolt_replica"} <= tables.keys():
         extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:

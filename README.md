@@ -470,6 +470,29 @@ python -m bench.evidence "$OUT" shape_pg time_shape memory_shape --export "$CLEA
 python -m bench.report "$CLEAN" "$CLEAN/shape.json" bolt_pg shape_pg time_shape memory_shape
 ```
 
+### Block and single-token inference
+
+On the first 12 books of the PG-19 permutation, the
+[continuation check](bench/continuation.py) evaluates the same 24
+teacher-forced predictions twice. For RWKV these are the final positions
+in the 512-token block. For Bolt they start with the first read after
+the prefix. The block path must reproduce the corresponding full-length
+PG-19 count and loss for each shared method. The separate single-token
+path advances the state after each input.
+
+The RWKV comparison implements the dense recurrence in PyTorch with
+transposed state. It shares the checkpoint projections. The Bolt
+comparison uses the Transformers attention and cache code. The report
+measures top-1 agreement and KL from the corresponding dense path and
+from block to sequential inference within a method. Finite precision
+and kernel dispatch can change logits between layouts. These checks
+measure teacher forcing with a common sequence of tokens.
+
+The timing tables also give service time per response token for shorter
+responses, using the actual first steps of each timed continuation.
+They charge the whole measured prefill and encoding cost even for one
+step. They do not project beyond the timed length.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original
@@ -487,4 +510,16 @@ python -m bench.suite "$DATA" "$OUT" --all --show
 python -m bench.suite "$DATA" "$OUT" --all
 python -m bench.evidence "$OUT" --all --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/summary.json" --all
+```
+
+Once the numerical tables are available, verify an evidence directory
+and recompute its summary with the [archive checker](bench/archive.py).
+The optional input directory checks all eleven fitted arrays by name,
+shape, type and numerical contents. These digest checks require bitwise
+agreement. Different linear algebra libraries or hardware can produce
+small changes in fitted values.
+
+```sh
+python -m bench.archive results
+python -m bench.archive results --data "$DATA"
 ```

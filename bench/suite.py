@@ -11,6 +11,7 @@ from pathlib import Path
 PROTOCOL = Path(__file__).with_name("protocol.json")
 RUNNERS = {
     "streams",
+    "continuation",
     "oracle",
     "risk",
     "robustness",
@@ -169,12 +170,6 @@ def catalog():
             "methods": ["wigra4", "fixed4", "wigra8", "fixed8", "hamming1", "sign1"],
         },
     }
-    control = experiments["time_stream"]["args"]
-    methods = ["wigra4", "fixed4", "packet4", "delta4", "fifo4", "wigra8", "hamming1"]
-    experiments["time_unpack"] = {
-        "runner": "timing",
-        "args": {**control, "methods": [*methods, *("paired_" + m for m in methods)]},
-    }
     family = shape_protocol()["primary"]["shape_pg"]
     for name, parent, methods in (
         ("shape_pg", "bolt_pg", list(SHAPE_METHODS)),
@@ -186,6 +181,29 @@ def catalog():
             "runner": source["runner"],
             "args": {**source["args"], "methods": methods},
         }
+    for mode, methods in (
+        ("rwkv", ["dense", "torch", "causal16", "branch16"]),
+        ("bolt", ["dense", "stock", "guarded", "quota"]),
+    ):
+        source = experiments[mode + "_pg"]["args"]
+        experiments["decode_" + mode] = {
+            "runner": "continuation",
+            "args": {
+                "mode": mode,
+                "split": "pg",
+                "count": 12,
+                "length": source["length"],
+                "steps": 24,
+                "threads": source["threads"],
+                "methods": methods,
+            },
+        }
+    control = experiments["time_stream"]["args"]
+    methods = ["wigra4", "fixed4", "packet4", "delta4", "fifo4", "wigra8", "hamming1"]
+    experiments["time_unpack"] = {
+        "runner": "timing",
+        "args": {**control, "methods": [*methods, *("paired_" + m for m in methods)]},
+    }
     return experiments
 
 

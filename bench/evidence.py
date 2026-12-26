@@ -35,6 +35,7 @@ BOLT = {
 # CSV fields retained after removing concurrent-run durations. Each suite
 # fixes its remaining settings in protocol.json.
 FIELDS = {
+    "continuation": "split unit mode method length steps full_nll full_correct block_nll single_nll block_kl single_kl layout_kl block_agree single_agree layout_agree block_max single_max",
     "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
     "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
@@ -214,6 +215,28 @@ def validate(row, runner, opts):
     ):
         if k in row and k in opts:
             require(row[k] == opts[k], "mismatched " + k)
+    if runner == "continuation":
+        n = opts["steps"]
+        predicted = opts["length"] if opts["mode"] == "rwkv" else 64
+        require(
+            0 <= row["full_correct"] <= predicted
+            and 0 <= row["block_nll"] <= row["full_nll"] + 1.0e-8
+            and row["single_nll"] >= 0,
+            "inconsistent continuation score",
+        )
+        for label in ("block", "single", "layout"):
+            require(
+                0 <= row[label + "_agree"] <= n and row[label + "_kl"] >= 0,
+                "invalid distribution comparison",
+            )
+        for label in ("block", "single"):
+            require(row[label + "_max"] >= 0, "negative deviation")
+            if row["method"] == "dense":
+                require(
+                    row[label + "_max"] == row[label + "_kl"] == 0
+                    and row[label + "_agree"] == n,
+                    "invalid dense continuation",
+                )
     if "tokens" in row:
         n = row["tokens"]
         require(0 <= row["correct"] <= n, "correct count")

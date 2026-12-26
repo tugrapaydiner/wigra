@@ -1,0 +1,117 @@
+"""Check the published evidence and optionally the locally fitted arrays."""
+
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from .assets import digest
+from .evidence import require
+from .report import analyze
+from .suite import PROTOCOL, catalog, pivot_protocol, shape_protocol
+
+FITS = (
+    "calibration.npz",
+    "forecast.npz",
+    "quotas.npz",
+    "quotas-8-compact.npz",
+    "quotas-16-compact.npz",
+    "quotas-24-compact.npz",
+    "quotas-16-compactx8.npz",
+    "stepquant.npz",
+    "transform.pt",
+    "response.pt",
+    "cobra.pt",
+)
+
+
+def checksum(path):
+    """Hash named numeric contents independent of archive times and strides."""
+
+    def leaves(obj, keys):
+        if isinstance(obj, dict):
+            for key in sorted(obj):
+                yield from leaves(obj[key], [*keys, key])
+        else:
+            a = np.asarray(obj)
+            require(a.dtype.kind in "fiub", "expected numeric calibration")
+            yield json.dumps([keys, a.shape, a.dtype.str]).encode("ascii"), a
+
+    if path.suffix == ".npz":
+        with np.load(path, allow_pickle=False) as f:
+            obj = dict(f)
+    else:
+        import torch
+
+        obj = torch.load(path, weights_only=True, map_location="cpu")
+    h = hashlib.sha256()
+    for description, array in leaves(obj, []):
+        h.update(len(description).to_bytes(8, "big"))
+        h.update(description)
+        h.update(array.tobytes(order="C"))
+    return h.hexdigest()
+
+
+def records(directory):
+    names = list(catalog())
+    plans = {
+        "settings": catalog(),
+        "rotations": pivot_protocol(),
+        "cache": shape_protocol(),
+    }
+    return {
+        "protocol": digest(PROTOCOL),
+        "plan": hashlib.sha256(json.dumps(plans, sort_keys=True).encode()).hexdigest(),
+        "evidence": {
+            file: digest(directory / file)
+            for file in [*(name + ".csv" for name in names), "summary.json"]
+        },
+    }
+
+
+def compare(actual, expected, key="summary"):
+    """Allow last-place differences when reproducing statistical calculations."""
+    if isinstance(expected, dict):
+        require(isinstance(actual, dict) and actual.keys() == expected.keys(), key)
+        for k, v in expected.items():
+            compare(actual[k], v, key + "." + k)
+    elif isinstance(expected, list):
+        require(isinstance(actual, list) and len(actual) == len(expected), key)
+        for i, (x, y) in enumerate(zip(actual, expected, strict=True)):
+            compare(x, y, f"{key}[{i}]")
+    elif isinstance(expected, float):
+        require(
+            isinstance(actual, float)
+            and math.isclose(actual, expected, rel_tol=1e-10, abs_tol=1e-12),
+            key,
+        )
+    else:
+        require(type(actual) is type(expected) and actual == expected, key)
+
+
+def verify(directory, data=None):
+    manifest = json.loads((directory / "manifest.json").read_text())
+    for name, value in records(directory).items():
+        require(manifest[name] == value, "different " + name)
+    print("Verified protocol, experiment settings and evidence files.", flush=True)
+    if data:
+        for name in FITS:
+            require(
+                checksum(data / name) == manifest["fits"][name], "different " + name
+            )
+        print("Verified fitted arrays.", flush=True)
+    saved = json.loads((directory / "summary.json").read_text())
+    recomputed = analyze(directory, list(catalog()))
+    compare(json.loads(json.dumps(recomputed, allow_nan=False)), saved)
+    print("Reproduced every reported statistic from the paired tables.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--data", type=Path, help="check the fitted arrays as well")
+    args = parser.parse_args()
+    verify(args.directory, args.data)
