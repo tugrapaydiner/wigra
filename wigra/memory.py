@@ -105,7 +105,16 @@ def reflectors(frame, core):
 
 
 def subspace(
-    basis, key_dim, core, *, budget, bits=8, residual=True, compact=False, **kwargs
+    basis,
+    key_dim,
+    core,
+    *,
+    budget,
+    bits=8,
+    residual=True,
+    compact=False,
+    forecast=None,
+    **kwargs,
 ):
     """Retain calibrated value directions and allocate rank in their complement.
 
@@ -114,6 +123,8 @@ def subspace(
     coefficient matrix is carried for the first core directions.
     Compact mode constructs a new complement using rounded Householder
     vectors for the calibrated core. It saves static frame storage.
+    A predictor tuple (coefficients, gain, epsilon) enables conditioned
+    allocation. Supply a per-value output gate to conditioned() in that case.
     """
     import numpy as np
 
@@ -138,6 +149,13 @@ def subspace(
     state = SubspaceMemory(
         h, key_dim, e, core, bits, frame.ravel().tolist(), cell, compact
     )
+    if forecast is not None:
+        weights, gain, eps = forecast
+        if np.shape(weights) != (h, 8) or np.shape(gain) != (h, e):
+            raise ValueError("invalid head forecast shape")
+        state.set_forecast(
+            np.ravel(weights).tolist(), np.ravel(gain).tolist(), float(eps)
+        )
     if state.state_bytes > budget:
         raise ValueError("allocated state exceeds budget")
     return state

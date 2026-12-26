@@ -1,6 +1,8 @@
 #pragma once
 #include "codec.h"
+#include <memory>
 #include <string>
+#include <tuple>
 
 namespace wigra {
 
@@ -11,7 +13,11 @@ class MatrixMemory {
   Codec codec;
   bool ia, additive, ungated;
   std::vector<uint8_t> store;
-  std::vector<float> diagonal, row, direction, key, query;
+  std::vector<float> diagonal;
+  struct Workspace {
+    std::vector<float> row, direction, key, query;
+  };
+  std::shared_ptr<Workspace> ws = std::make_shared<Workspace>();
 
   void prepare(int head, const float *q, const float *k) {
     auto normalize = [&](float *dst, const float *a) {
@@ -20,17 +26,18 @@ class MatrixMemory {
       for (int j = 0; j < width; ++j)
         dst[j] = a[j] * z;
     };
-    normalize(query.data(), q);
-    normalize(key.data(), k);
+    normalize(ws->query.data(), q);
+    normalize(ws->key.data(), k);
     if (ia) {
       float *diag = diagonal.data() + head * width;
       for (int j = 0; j < width; ++j)
-        direction[j] = key[j] / diag[j];
+        ws->direction[j] = ws->key[j] / diag[j];
       float gain =
-          1 / std::max(dot(direction.data(), key.data(), width), 1.e-20f);
+          1 /
+          std::max(dot(ws->direction.data(), ws->key.data(), width), 1.e-20f);
       for (int j = 0; j < width; ++j) {
-        direction[j] *= gain;
-        diag[j] += key[j] * key[j];
+        ws->direction[j] *= gain;
+        diag[j] += ws->key[j] * ws->key[j];
       }
     }
   }
@@ -47,22 +54,30 @@ public:
     if (!ungated && !additive && policy != "gated")
       throw std::invalid_argument("unknown matrix policy");
     store.resize(h * e * codec.stride);
-    row.resize(width);
-    key.resize(width);
-    query.resize(width);
+    ws->row.resize(width);
+    ws->key.resize(width);
+    ws->query.resize(width);
     if (ia) {
       diagonal.assign(h * width, 1.f);
-      direction.resize(width);
+      ws->direction.resize(width);
     }
   }
 
+  bool share_workspace(const MatrixMemory &other) {
+    if (std::tie(h, d, e, width, ia) !=
+        std::tie(other.h, other.d, other.e, other.width, other.ia))
+      return false;
+    ws = other.ws;
+    return true;
+  }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }
   size_t state_bytes() const { return bytes(store) + bytes(diagonal); }
   size_t config_bytes() const { return 0; }
   size_t workspace_bytes() const {
-    return bytes(row) + bytes(key) + bytes(query) + bytes(direction);
+    return bytes(ws->row) + bytes(ws->key) + bytes(ws->query) +
+           bytes(ws->direction);
   }
   void reset() {
     std::fill(store.begin(), store.end(), 0);
@@ -77,27 +92,27 @@ public:
           "affine transitions require a full-width matrix");
     for (int i = 0; i < h; ++i) {
       prepare(i, q + i * d, k + i * d);
-      auto update = ia ? direction.data() : key.data();
+      auto update = ia ? ws->direction.data() : ws->key.data();
       for (int j = 0; j < e; ++j) {
         auto data = store.data() + (i * e + j) * codec.stride;
-        codec.unpack(row.data(), data);
+        codec.unpack(ws->row.data(), data);
         float value = v[i * e + j];
         if (decay) {
-          float p = dot(row.data(), right + i * d, d);
+          float p = dot(ws->row.data(), right + i * d, d);
           for (int l = 0; l < d; ++l)
-            row[l] = decay[i * d + l] * row[l] + left[i * d + l] * p +
-                     key[l] * value;
+            ws->row[l] = decay[i * d + l] * ws->row[l] + left[i * d + l] * p +
+                         ws->key[l] * value;
         } else {
           float a = ungated ? 1.f : alpha[i];
           float delta =
-              beta[i] *
-              (value -
-               (additive ? 0.f : a * dot(key.data(), row.data(), width)));
+              beta[i] * (value - (additive ? 0.f
+                                           : a * dot(ws->key.data(),
+                                                     ws->row.data(), width)));
           for (int l = 0; l < width; ++l)
-            row[l] = a * row[l] + delta * update[l];
+            ws->row[l] = a * ws->row[l] + delta * update[l];
         }
-        y[i * e + j] = dot(query.data(), row.data(), width);
-        codec.pack(data, row.data());
+        y[i * e + j] = dot(ws->query.data(), ws->row.data(), width);
+        codec.pack(data, ws->row.data());
       }
       if (widths)
         widths[i] = width;

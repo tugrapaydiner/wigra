@@ -8,6 +8,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <type_traits>
 
 namespace py = pybind11;
 using namespace pybind11::literals;
@@ -17,7 +18,7 @@ namespace wigra {
 
 template <class T>
 py::object stream(T &m, Array q, Array k, Array v, Array alpha, Array beta,
-                  bool trace, const Array *right) {
+                  bool trace, const Array *right, const Array *gate = nullptr) {
   int h = m.heads(), d = m.dim(), e = m.value_dim();
   if (q.ndim() != 3 || q.shape(0) > INT_MAX)
     throw py::value_error("expected [time, heads, dim]");
@@ -34,6 +35,8 @@ py::object stream(T &m, Array q, Array k, Array v, Array alpha, Array beta,
   check(beta, right ? d : 0);
   if (right)
     check(*right, d);
+  if (gate)
+    check(*gate, e);
   py::array_t<float> y({n, h, e});
   py::array_t<int> ranks;
   py::array_t<float> loss;
@@ -43,6 +46,17 @@ py::object stream(T &m, Array q, Array k, Array v, Array alpha, Array beta,
   }
   for (int t = 0; t < n; ++t) {
     size_t i = size_t(t) * h;
+    if constexpr (std::is_same_v<T, SubspaceMemory>) {
+      if (gate) {
+        m.step(q.data() + i * d, k.data() + i * d, v.data() + i * e, nullptr,
+               nullptr, y.mutable_data() + i * e,
+               trace ? ranks.mutable_data() + i : nullptr,
+               trace ? loss.mutable_data() + i : nullptr, alpha.data() + i * d,
+               beta.data() + i * d, right->data() + i * d,
+               gate->data() + i * e);
+        continue;
+      }
+    }
     m.step(q.data() + i * d, k.data() + i * d, v.data() + i * e,
            right ? nullptr : alpha.data() + i,
            right ? nullptr : beta.data() + i, y.mutable_data() + i * e,
@@ -58,6 +72,10 @@ py::object stream(T &m, Array q, Array k, Array v, Array alpha, Array beta,
 }
 
 template <class T> void common(py::class_<T> &cls) {
+  if constexpr (!std::is_same_v<T, CacheMemory>)
+    cls.def("share_workspace", &T::share_workspace, "other"_a,
+            "Reuse temporary buffers across sequential layers with compatible "
+            "shapes.");
   cls.def_property_readonly("state_bytes", &T::state_bytes)
       .def_property_readonly("workspace_bytes", &T::workspace_bytes)
       .def_property_readonly("config_bytes", &T::config_bytes)
@@ -104,6 +122,16 @@ PYBIND11_MODULE(_native, m) {
           "heads"_a, "key_dim"_a, "value_dim"_a, "rank"_a, "bits"_a, "basis"_a,
           "residual"_a, "compact"_a = false);
   common(sub);
+  sub.def("set_forecast", &SubspaceMemory::set_forecast)
+      .def_property_readonly("uses_gate", &SubspaceMemory::uses_gate)
+      .def(
+          "conditioned",
+          [](SubspaceMemory &m, Array q, Array k, Array v, Array decay,
+             Array left, Array right, Array gate, bool trace) {
+            return stream(m, q, k, v, decay, left, trace, &right, &gate);
+          },
+          "q"_a, "k"_a, "v"_a, "decay"_a, "left"_a, "right"_a, "gate"_a,
+          "trace"_a = false);
   auto periodic = py::class_<PeriodicMemory>(m, "PeriodicMemory");
   periodic.def(py::init<int, int, int, int, int, int>(), "heads"_a, "key_dim"_a,
                "value_dim"_a, "bits"_a, "group"_a, "period"_a);

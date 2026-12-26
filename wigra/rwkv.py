@@ -88,7 +88,22 @@ class RWKV7:
 
     def set_memory(self, factory):
         self.shift.zero_()
-        self.memory = [factory(i) for i in range(self.layers)]
+        # Layers run sequentially. Share temporary storage by compatible
+        # shape, keeping every layer's packed states and parameters private.
+        self.memory = []
+        self.workspace_bytes = 0
+        owners = []
+        for i in range(self.layers):
+            cell = factory(i)
+            self.memory.append(cell)
+            if hasattr(cell, "workspace_bytes"):
+                if hasattr(cell, "share_workspace") and any(
+                    type(cell) is type(peer) and cell.share_workspace(peer)
+                    for peer in owners
+                ):
+                    continue
+                self.workspace_bytes += cell.workspace_bytes
+                owners.append(cell)
 
     def reset(self):
         self.shift.zero_()
@@ -145,9 +160,14 @@ class RWKV7:
         direction = F.normalize(k * w("k_k").view(self.h, self.d), dim=-1)
         k = k * (1 + (rate - 1) * w("k_a").view(self.h, self.d))
         args = (q, k, v, decay, -direction * rate, direction)
-        y = self.memory[i].affine(*(a.contiguous().numpy() for a in args))
-        y = torch.from_numpy(y).view(len(x), self.width)
         gate = low_rank("g", torch.sigmoid)
+        cell = self.memory[i]
+        arrays = tuple(a.contiguous().numpy() for a in args)
+        if getattr(cell, "uses_gate", False):
+            y = cell.conditioned(*arrays, heads(gate).contiguous().numpy())
+        else:
+            y = cell.affine(*arrays)
+        y = torch.from_numpy(y).view(len(x), self.width)
         if self.observe is not None:
             self.observe(i, args, heads(y), heads(gate))
         y = F.group_norm(

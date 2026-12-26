@@ -242,6 +242,61 @@ across three layers follows the [shared basis method](https://arxiv.org/abs/2612
 A second variant fits each layer separately. The uncentered covariance
 uses readouts before normalization, gating and projection.
 
+## Conditional sensitivity in RWKV-7
+
+Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its
+GroupNorm gain and $o_j$ column $j$ of its output projection. Write
+$\sigma^2=\operatorname{Var}(y)+\epsilon$ using population variance, and
+$w=d_v^{-1}\sum_j g_j^2 u_j^2\Vert o_j\Vert^2$. A scalar approximation
+to the squared downstream gain is $w/\sigma^2$. It ignores cross-channel
+terms and the directions suppressed by the normalization Jacobian.
+
+On a training trajectory define the per-position read metric
+
+$$
+G_t=\sum_{j=1}^{16} 0.9^{j-1}
+\frac{w_{t+j}}{\sigma^2_{t+j}} z_jz_j^\top,\qquad
+z_j=A_{t+1}^\top\cdots A_{t+j}^\top q_{t+j}.
+$$
+
+The static diagonal averages these terms, normalizes the mean entry to one
+in each layer and shrinks 5% toward identity. Truncated horizons contribute
+their available terms. A separate regression uses positions with a full
+horizon to predict the change in log sensitivity. Its label is
+$\log(\operatorname{tr} G_t/d_k)$ minus the training mean for that head.
+Seven causal features enter in log space, with a small positive floor.
+
+1. Mean squared query, key and value (three features).
+2. Mean of one minus the diagonal decay.
+3. Mean squared left factor of the rank-one transition.
+4. Current $w$ and $\sigma^2$ (two features).
+
+Fit a separate ridge regression per head on standardized inputs with
+penalty $0.1\Vert b\Vert^2$ added to mean squared error. At inference,
+multiply the static metric by $\exp(\operatorname{clip}(b^\top x,-2,2))$.
+The log regression estimates a typical scale. Its exponent can differ from
+the arithmetic conditional expectation of sensitivity. Only training uses later queries to fit this
+multiplier. The predictor adds $O(H(d_k+d_v))$ work and no stream state.
+To obtain variance in frame coordinates, use the read norm and its dot
+product with the transformed all-ones vector. That vector, the squared
+output gains and the regression parameters count as static storage.
+
+A second independent multiplier may shrink transfers toward calibrated
+quotas $r_h^*$ via $(r_h^*+1/2)/(r_h+1/2)$, using the incoming rank $r_h$.
+Both multipliers are constant within a head for the current decision.
+Neither changes its minimizing plane or the monotone ordering of offers.
+
+The static quotas use separate training documents. For each layer and head
+the cost at a sampled rank is the average squared deviation of normalized
+readouts from the dense readouts, weighted coordinatewise by
+$g_j^2 u_j^2\Vert o_j\Vert^2$. Linear interpolation supplies integer costs
+$f_h(r)$ on the unsampled ranks. With $D_0(0)=0$ and other initial entries
+infinite, $D_h(b)=\min_r D_{h-1}(b-r)+f_h(r)$, subject to the common
+floor and cap, gives the minimum fitted loss for budget $b$. Backtracking
+from $b=R$ yields an exact static allocation for this table in
+$O(H R r_{\max})$ offline work. This control has the same total number of
+factor slots as the online allocator.
+
 ## Controlled alternatives
 
 * The one-write adaptation of [FastRebase](https://arxiv.org/abs/2612.28739)

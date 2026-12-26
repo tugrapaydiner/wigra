@@ -3,6 +3,7 @@
 import argparse
 import csv
 import math
+import re
 import time
 from pathlib import Path
 
@@ -10,14 +11,41 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from wigra import matrix, memory
+from wigra import matrix, memory, periodic, row_bytes, subspace
 from wigra.rwkv import RWKV7
 
-from .corpus import streams
+from .corpus import books, streams
 
 
-def factory(name, budget, stats, quotas=None):
+def factory(name, budget, stats, quotas=None, engine="native", compact=False):
     heads, dim = 32, 64
+
+    def predictor(i):
+        if not name.startswith(("predict", "causal")):
+            return None
+        return stats["coef"][i], stats["gain"][i], stats["eps"]
+
+    if engine == "numpy":
+        from .replica import Replica
+
+        group = re.fullmatch(
+            r"(weighted|hybrid|branch|adaptive|causal|predict)([0-9]+)", name
+        )
+        if not group:
+            raise ValueError("NumPy replication requires a calibrated residual variant")
+        core = int(group[2])
+        fitted = group[1] in ("branch", "adaptive", "causal")
+        transfer = group[1] in ("hybrid", "adaptive", "causal", "predict")
+        return lambda i: Replica(
+            stats["heads"][i],
+            stats["full"][i],
+            core,
+            budget,
+            quotas=quotas[f"{budget}_{core}"][i] if fitted else None,
+            transfer=transfer,
+            forecast=predictor(i),
+            compact=compact,
+        )
     if name in ("dense", "int4", "int8"):
         bits = {"dense": 32, "int4": 4, "int8": 8}[name]
         allowance = dim * dim * 4 if bits == 32 else budget
@@ -27,11 +55,62 @@ def factory(name, budget, stats, quotas=None):
         ):
             raise ValueError("full matrix does not fit")
         return lambda i: matrix(heads, dim, dim, budget=heads * allowance, bits=bits)
+    if name in ("pace", "pace64", "aligned8"):
+        bits = 8 if name == "aligned8" else 4
+        group = 64 if name == "pace64" else 32
+        remaining = heads * (budget - dim * (dim * bits // 8 + dim // group * 2))
+        period = 1 + max(0, (remaining - 4) // (heads * dim * 5 * 2))
+        return lambda _: periodic(
+            heads,
+            dim,
+            dim,
+            bits=bits,
+            group=group,
+            period=period,
+            budget=heads * budget,
+        )
+    variant = re.fullmatch(
+        r"(shared|head|weighted|hybrid|branch|adaptive|causal|predict)([0-9]+)", name
+    )
+    if variant or name == "core":
+        core = int(variant[2]) if variant else min(dim, budget // row_bytes(dim, 8))
+        style = variant[1] if variant else "core"
+        if not 1 <= core <= dim:
+            raise ValueError("invalid fixed subspace size")
+        stride = row_bytes(dim, 8) + row_bytes(dim - core, 8) if core < dim else 1
+        total = (budget - 4 - core * row_bytes(dim, 8)) * heads // stride
+        floor = max(1, total // (2 * heads))
+
+        def split(i):
+            frame = stats["shared"][i // 3] if style == "shared" else stats["heads"][i]
+            fixed = style in ("shared", "head", "weighted", "branch")
+            return subspace(
+                frame,
+                dim,
+                core,
+                budget=budget * heads,
+                bits=8,
+                residual=style != "core",
+                compact=compact,
+                policy="fixed" if fixed else "wigra",
+                floor=floor,
+                cap=min(48, dim - core),
+                metric=None if style in ("shared", "head") else stats["full"][i],
+                quotas=quotas[f"{budget}_{core}"][i]
+                if style in ("branch", "adaptive", "causal")
+                else (),
+                anchor=1 if style in ("adaptive", "causal") else 0,
+                forecast=predictor(i),
+            )
+
+        return split
     options = {
         "plane": ("fixed", None, 0),
         "fixed": ("fixed", "full", 0),
         "tuned": ("fixed", "full", 0),
         "spectral": ("spectral", "full", 0),
+        "rebase": ("rebase", None, 0),
+        "rebase_tuned": ("rebase", None, 0),
         "unweighted": ("wigra", None, 0),
         "relative": ("wigra", None, 1),
         "query": ("wigra", "query", 0),
@@ -58,7 +137,7 @@ def factory(name, budget, stats, quotas=None):
             policy=policy,
             metric=stats[key][i] if key else None,
             quotas=quotas[str(budget)][i]
-            if name in ("tuned", "anchored", "shrunk")
+            if name in ("tuned", "anchored", "shrunk", "rebase_tuned")
             else (),
             anchor={"anchored": 1, "shrunk": 3}.get(name, 0),
             friction=2 if name == "stable" else 1,
@@ -92,22 +171,45 @@ def score(model, ids):
     }
 
 
+def calibration(data, methods, compact=False):
+    suffix = "-compact" if compact else ""
+    stats = dict(np.load(data / "calibration.npz"))
+    if any(s.startswith(("causal", "predict")) for s in methods):
+        stats.update(dict(np.load(data / "forecast.npz")))
+    quotas = {}
+    if set(methods) & {"tuned", "anchored", "shrunk", "rebase_tuned"}:
+        quotas.update(dict(np.load(data / "quotas.npz")))
+    for name in methods:
+        match = re.fullmatch(r"(branch|adaptive|causal)([0-9]+)", name)
+        if match:
+            quotas.update(dict(np.load(data / f"quotas-{match[2]}{suffix}.npz")))
+    return stats, quotas
+
+
 def evaluate(args):
     torch.set_num_threads(args.threads)
-    stats = dict(np.load(args.data / "calibration.npz"))
-    quotas = (
-        dict(np.load(args.data / "quotas.npz"))
-        if set(args.methods) & {"tuned", "anchored", "shrunk"}
-        else None
-    )
+    if len(set(args.methods)) != len(args.methods):
+        raise ValueError("duplicate method")
+    stats, quotas = calibration(args.data, args.methods, args.compact)
     model = RWKV7(args.data / "RWKV7-G1n-1.5B-20261212", factory("dense", 0, None))
-    docs = streams(
-        args.data, args.split, model.tokenizer.encode, args.length + 1, count=args.count
-    )
+    if args.split == "pg":
+        docs = books(
+            args.data, model.tokenizer.encode, args.length + 1, count=args.count
+        )
+    else:
+        docs = streams(
+            args.data,
+            args.split,
+            model.tokenizer.encode,
+            args.length + 1,
+            count=args.count,
+        )
     order = np.random.default_rng(276)
     fields = [
         "split",
         "article",
+        "engine",
+        "compact",
         "method",
         "budget",
         "tokens",
@@ -125,22 +227,31 @@ def evaluate(args):
         writer.writeheader()
         for doc, ids in docs:
             for name in order.permutation(args.methods):
-                model.set_memory(factory(name, args.budget, stats, quotas))
+                model.set_memory(
+                    factory(name, args.budget, stats, quotas, args.engine, args.compact)
+                )
                 state = sum(x.state_bytes for x in model.memory)
                 if name != "dense" and state > args.budget * model.layers * model.h:
                     raise ValueError("budget exceeded")
                 start = time.perf_counter()
                 result = score(model, ids)
                 elapsed = time.perf_counter() - start
+                native = args.engine == "native"
+                if not native:
+                    state = sum(cell.peak for cell in model.memory)
                 writer.writerow(
                     dict(
                         split=args.split,
                         article=doc,
+                        engine=args.engine,
+                        compact=int(args.compact),
                         method=name,
                         budget=args.budget,
                         state=state,
-                        workspace=sum(x.workspace_bytes for x in model.memory),
-                        static=sum(x.config_bytes for x in model.memory),
+                        workspace=model.workspace_bytes if native else None,
+                        static=sum(x.config_bytes for x in model.memory)
+                        if native
+                        else None,
                         shifts=model.shift.nbytes,
                         seconds=round(elapsed, 6),
                         **result,
@@ -162,8 +273,10 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--methods", nargs="+", required=True)
     p.add_argument(
-        "--split", choices=["train", "validation", "test"], default="validation"
+        "--split", choices=["train", "validation", "test", "pg"], default="validation"
     )
+    p.add_argument("--engine", choices=["native", "numpy"], default="native")
+    p.add_argument("--compact", action="store_true")
     p.add_argument("--count", type=int)
     p.add_argument("--budget", type=int, default=2304)
     p.add_argument("--length", type=int, default=512)

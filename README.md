@@ -62,6 +62,19 @@ strong static competitor, minimizing interpolated per-head read errors under
 the same rank constraint by dynamic programming. Both passes see dense
 training trajectories only.
 
+A fixed value subspace protects high-energy read directions. In the
+complement, the conditional policy uses the [forecast](bench/forecast.py)
+of future read sensitivity to price each rank transfer. Its seven features
+use the current projections, gate and untruncated read. The NumPy
+[replication](bench/replica.py) uses a separate Householder implementation,
+batched eigensolvers, FP64 accumulation and a heap of feasible removals.
+It shares checkpoint projections and calibration data with the native code.
+Low-bit rounding can cause different trajectories.
+
+The checkpoint implementation reuses temporary storage across compatible
+layers run in sequence. Each layer retains its own weights and packed state.
+For the stack use `model.workspace_bytes` to count each shared buffer once.
+
 The optional quota prior multiplies both marginal costs for head $h$ by
 $(r_h^*+0.5)/(r_h+0.5)$, where $r_h^*$ is its fitted quota and $r_h$ its
 incoming rank. This permits transfers while discouraging large deviations
@@ -81,8 +94,12 @@ WIGRA_NATIVE=1 python -m pip install -e . --no-build-isolation
 python -m bench.assets "$DATA" rwkv wiki
 python -m bench.calibrate "$DATA" "$DATA/calibration.npz"
 python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas.npz"
+python -m bench.forecast "$DATA" "$DATA/forecast.npz"
+python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas-16-compact.npz" \
+  --compact --core 16
 python -m bench.recurrent "$DATA" "$DATA/scores.csv" --split validation \
-  --length 512 --budget 2304 --methods dense fixed tuned anchored
+  --length 512 --budget 2304 --compact \
+  --methods dense fixed tuned anchored weighted16 branch16 adaptive16 causal16
 ```
 
 Compare results by article and method. Numerical results can depend on CPU

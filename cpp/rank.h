@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include <tuple>
 
 #include "codec.h"
 #include <limits>
@@ -21,6 +23,10 @@ struct Offer {
   }
 };
 
+struct Uniform {
+  float operator()(int) const { return 1.f; }
+};
+
 struct Plan {
   int n = 0, drops = 0, rotate = -1, discard = -1;
   float c = 1, s = 0, first = 0, second = 0;
@@ -34,15 +40,20 @@ class RankMemory {
   int stride;
   bool fixed, spectral, rebase, rotate, novelty;
   float relative, anchor, friction;
-  std::vector<uint8_t> storage, staged;
+  std::vector<uint8_t> storage;
   std::vector<int> counts;
   std::vector<float> priority, metric;
   std::vector<int> quotas;
-  std::vector<float> factors, energy, residual, gram, eigen, work;
-  std::vector<Offer> offers;
-  std::vector<Plan> plans;
 
-  float *x(int i) { return factors.data() + (d + e) * i; }
+  struct Workspace {
+    std::vector<uint8_t> staged;
+    std::vector<float> factors, energy, residual, gram, eigen, work;
+    std::vector<Offer> offers;
+    std::vector<Plan> plans;
+  };
+  std::shared_ptr<Workspace> ws = std::make_shared<Workspace>();
+
+  float *x(int i) { return ws->factors.data() + (d + e) * i; }
   float *u(int i) { return x(i) + d; }
   uint8_t *slot(int i) { return storage.data() + stride * i; }
 
@@ -66,8 +77,8 @@ class RankMemory {
   void truncate_subspace(int head, int start, int n) {
     for (int j = 0; j < n; ++j)
       for (int i = 0; i <= j; ++i)
-        gram[i + j * n] = weighted(head, x(start + i), x(start + j));
-    int info = 0, length = static_cast<int>(work.size());
+        ws->gram[i + j * n] = weighted(head, x(start + i), x(start + j));
+    int info = 0, length = static_cast<int>(ws->work.size());
     if (rebase) {
       // Single-write FastRebase (arXiv:2612.28739, eqs. 27-28).
       // The orthogonal complement of the graph [I; S] is [-S^T; 1].
@@ -77,37 +88,38 @@ class RankMemory {
         return;
       float sum = 0;
       for (int j = 0; j < r; ++j)
-        sum += gram[j * (n + 1)];
+        sum += ws->gram[j * (n + 1)];
       float ridge = 1.e-4f * std::max(1.f, sum / r);
       for (int j = 0; j < r; ++j)
-        gram[j * (n + 1)] += ridge;
-      auto cross = gram.data() + r * n;
-      sposv_("U", &r, &one, gram.data(), &n, cross, &n, &info);
+        ws->gram[j * (n + 1)] += ridge;
+      auto cross = ws->gram.data() + r * n;
+      sposv_("U", &r, &one, ws->gram.data(), &n, cross, &n, &info);
       if (info != 0)
         throw std::runtime_error("regularized subspace solve failed");
       float inv = 1 / std::sqrt(1 + dot(cross, cross, r));
       for (int j = 0; j < r; ++j)
-        gram[j] = -inv * cross[j];
-      gram[r] = inv;
+        ws->gram[j] = -inv * cross[j];
+      ws->gram[r] = inv;
     } else {
-      ssyev_("V", "U", &n, gram.data(), &n, eigen.data(), work.data(), &length,
-             &info);
+      ssyev_("V", "U", &n, ws->gram.data(), &n, ws->eigen.data(),
+             ws->work.data(), &length, &info);
       if (info != 0)
         throw std::runtime_error("LAPACK eigensolve failed");
     }
-    gram[n - 1] += std::copysign(1.f, gram[n - 1]);
-    const float scale = -2.f / dot(gram.data(), gram.data(), n);
+    ws->gram[n - 1] += std::copysign(1.f, ws->gram[n - 1]);
+    const float scale = -2.f / dot(ws->gram.data(), ws->gram.data(), n);
     for (int side = 0; side < 2; ++side) {
-      std::fill(residual.begin(), residual.end(), 0);
+      std::fill(ws->residual.begin(), ws->residual.end(), 0);
       for (int i = 0; i < n; ++i)
-        add(residual.data(), x(start + i) + side * d, gram[i], side ? e : d);
+        add(ws->residual.data(), x(start + i) + side * d, ws->gram[i],
+            side ? e : d);
       for (int i = 0; i < n; ++i)
-        add(x(start + i) + side * d, residual.data(), scale * gram[i],
+        add(x(start + i) + side * d, ws->residual.data(), scale * ws->gram[i],
             side ? e : d);
     }
   }
 
-  void plan(Plan &p, int head, int r, float write_norm) {
+  void plan(Plan &p, int head, int r, float write_norm, float forecast) {
     int n = p.n, base = 0;
     if (spectral) {
       if (n > quotas[head]) {
@@ -122,8 +134,8 @@ class RankMemory {
     float total = 0;
     for (int i = 0; i < n; ++i) {
       auto a = x(base + i);
-      energy[i] = weighted(head, a, a);
-      total += energy[i];
+      ws->energy[i] = weighted(head, a, a);
+      total += ws->energy[i];
     }
     if (!std::isfinite(total))
       throw std::overflow_error("nonfinite update");
@@ -135,7 +147,7 @@ class RankMemory {
       double best = std::numeric_limits<double>::infinity();
       double cosine = 1, sine = 0;
       for (int j = 0; j < r; ++j) {
-        double a = energy[j], b = energy[r];
+        double a = ws->energy[j], b = ws->energy[r];
         double cross = rotate ? weighted(head, x(base + j), x(base + r)) : 0;
         double diff = a - b, gap = std::sqrt(diff * diff + 4 * cross * cross);
         double hi = (a + b + gap) / 2;
@@ -156,15 +168,15 @@ class RankMemory {
       p.c = static_cast<float>(cosine * inv);
       p.s = static_cast<float>(sine * inv);
       costs[m++] = static_cast<float>(best);
-      energy[p.rotate] =
-          std::max(costs[0], energy[p.rotate] + energy[r] - costs[0]);
+      ws->energy[p.rotate] =
+          std::max(costs[0], ws->energy[p.rotate] + ws->energy[r] - costs[0]);
       --n;
     }
     if (n > lower) {
       p.discard = static_cast<int>(
-          std::min_element(energy.begin(), energy.begin() + n) -
-          energy.begin());
-      costs[m++] = energy[p.discard];
+          std::min_element(ws->energy.begin(), ws->energy.begin() + n) -
+          ws->energy.begin());
+      costs[m++] = ws->energy[p.discard];
     }
     p.first = costs[0];
     p.second = costs[1];
@@ -172,7 +184,7 @@ class RankMemory {
       p.drops = p.n - quotas[head];
       return;
     }
-    float scale = priority[head];
+    float scale = priority[head] * forecast;
     if (relative != 0) {
       float denom = std::max(total, 1.e-20f);
       scale /= relative == 1 ? denom : std::pow(denom, relative);
@@ -190,7 +202,7 @@ class RankMemory {
       costs[0] = write_norm;
     costs[1] = std::max(costs[0], costs[1]);
     for (int i = p.drops; i < m; ++i)
-      offers.push_back(
+      ws->offers.push_back(
           {costs[i] * scale * (p.n - i <= r ? friction : 1.f), head, i});
   }
 
@@ -200,7 +212,7 @@ class RankMemory {
                                const float *k, const float *v, float alpha,
                                float beta, float *y, const float *decay,
                                const float *left, const float *right) {
-    float *w = residual.data();
+    float *w = ws->residual.data();
     std::copy_n(v, e, w);
     std::fill_n(y, e, 0.f);
     for (int i = 0; i < r; ++i) {
@@ -213,13 +225,13 @@ class RankMemory {
     if (writing) {
       for (int i = 0; i < r; ++i) {
         const float *axis = u(base + i);
-        energy[i] = dot(axis, v, e);
-        add(w, axis, -energy[i], e);
+        ws->energy[i] = dot(axis, v, e);
+        add(w, axis, -ws->energy[i], e);
       }
       for (int i = 0; i < r; ++i) {
         const float *axis = u(base + i);
         float inc = dot(axis, w, e);
-        energy[i] += inc;
+        ws->energy[i] += inc;
         add(w, axis, -inc, e);
       }
     }
@@ -228,12 +240,13 @@ class RankMemory {
       auto a = x(base + i);
       if (decay) {
         const float projection = dot(a, right, d);
-        const float write = writing ? energy[i] : 0;
+        const float write = writing ? ws->energy[i] : 0;
         correction += write * write;
         for (int j = 0; j < d; ++j)
           a[j] = decay[j] * a[j] + projection * left[j] + write * k[j];
       } else {
-        float delta = writing ? beta * (energy[i] - alpha * dot(a, k, d)) : 0;
+        float delta =
+            writing ? beta * (ws->energy[i] - alpha * dot(a, k, d)) : 0;
         correction += delta * delta;
         for (int j = 0; j < d; ++j)
           a[j] = alpha * a[j] + delta * k[j];
@@ -276,7 +289,7 @@ class RankMemory {
     if (p.n == r || (spectral && p.drops))
       return;
     if (!fixed || !p.drops)
-      pack(staged.data() + head * stride, r);
+      pack(ws->staged.data() + head * stride, r);
     if (p.rotate < 0)
       return;
     auto incumbent = x(p.rotate), innovation = x(r);
@@ -291,7 +304,7 @@ class RankMemory {
       for (int j = 0; j < e; ++j)
         incumbent[j + d] *= inv;
     }
-    pack(staged.data() + (head + h) * stride, p.rotate);
+    pack(ws->staged.data() + (head + h) * stride, p.rotate);
   }
 
   // First compact donors to the left, then expand recipients to the right.
@@ -299,10 +312,10 @@ class RankMemory {
   void commit(int total) {
     int src = 0, kept = 0;
     for (int i = 0; i < h; ++i) {
-      const Plan &p = plans[i];
+      const Plan &p = ws->plans[i];
       int r = counts[i], size = std::min(r, p.n - p.drops);
       if (p.drops && p.rotate >= 0)
-        std::memcpy(slot(src + p.rotate), staged.data() + (i + h) * stride,
+        std::memcpy(slot(src + p.rotate), ws->staged.data() + (i + h) * stride,
                     stride);
       if (size < r) {
         int drop = p.discard;
@@ -319,14 +332,14 @@ class RankMemory {
       kept += size;
     }
     for (int i = h - 1; i >= 0; --i) {
-      int n = plans[i].n - plans[i].drops;
+      int n = ws->plans[i].n - ws->plans[i].drops;
       int r = counts[i];
       kept -= r;
       total -= n;
       if (r && total != kept)
         std::memmove(slot(total), slot(kept), size_t(r) * stride);
       if (n > r)
-        std::memcpy(slot(total + r), staged.data() + i * stride, stride);
+        std::memcpy(slot(total + r), ws->staged.data() + i * stride, stride);
       counts[i] = n;
     }
   }
@@ -378,23 +391,35 @@ public:
       throw std::invalid_argument("invalid fixed quotas");
     storage.resize(size_t(stride) * capacity);
     counts.resize(h);
-    factors.resize((d + e) * (std::min(capacity, upper) + 1));
-    staged.resize(size_t(2) * h * stride);
-    residual.resize(std::max(d, e));
-    energy.resize(upper + 1);
-    offers.reserve(2 * h);
-    plans.resize(h);
+    ws->factors.resize((d + e) * (std::min(capacity, upper) + 1));
+    ws->staged.resize(size_t(2) * h * stride);
+    ws->residual.resize(std::max(d, e));
+    ws->energy.resize(upper + 1);
+    ws->offers.reserve(2 * h);
+    ws->plans.resize(h);
     if (spectral) {
       int n = *std::max_element(quotas.begin(), quotas.end()) + 1;
-      gram.resize(n * n);
+      ws->gram.resize(n * n);
       if (!rebase) {
-        eigen.resize(n);
-        work.resize(34 * n);
+        ws->eigen.resize(n);
+        ws->work.resize(34 * n);
       }
     }
   }
 
-  void reserve_offers() { offers.reserve(2 * h); }
+  void reserve_offers() { ws->offers.reserve(2 * h); }
+  bool share_workspace(const RankMemory &other) {
+    if (std::tie(h, d, e, stride, capacity, upper) !=
+        std::tie(other.h, other.d, other.e, other.stride, other.capacity,
+                 other.upper))
+      return false;
+    if (ws->gram.size() != other.ws->gram.size() ||
+        ws->work.size() != other.ws->work.size() ||
+        ws->eigen.size() != other.ws->eigen.size())
+      return false;
+    ws = other.ws;
+    return true;
+  }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }
@@ -403,20 +428,22 @@ public:
     return bytes(priority) + bytes(metric) + bytes(quotas);
   }
   size_t workspace_bytes() const {
-    return bytes(staged) + bytes(factors) + bytes(energy) + bytes(residual) +
-           bytes(offers) + bytes(plans) + bytes(gram) + bytes(eigen) +
-           bytes(work);
+    return bytes(ws->staged) + bytes(ws->factors) + bytes(ws->energy) +
+           bytes(ws->residual) + bytes(ws->offers) + bytes(ws->plans) +
+           bytes(ws->gram) + bytes(ws->eigen) + bytes(ws->work);
   }
 
   void reset() { std::fill(counts.begin(), counts.end(), 0); }
+  template <typename Forecast = Uniform>
   void step(const float *q, const float *k, const float *v, const float *a,
             const float *b, float *y, int *ranks, float *damage,
             const float *decay = nullptr, const float *left = nullptr,
-            const float *right = nullptr) {
-    offers.clear();
+            const float *right = nullptr,
+            const Forecast &forecast = Uniform{}) {
+    ws->offers.clear();
     int src = 0, total = 0;
     for (int i = 0; i < h; ++i) {
-      auto &p = plans[i];
+      auto &p = ws->plans[i];
       p = Plan{};
       int r = counts[i];
       auto [n, norm] = expand(
@@ -424,26 +451,27 @@ public:
           b ? b[i] : 1.f, y + i * e, decay ? decay + i * d : nullptr,
           left ? left + i * d : nullptr, right ? right + i * d : nullptr);
       p.n = n;
-      plan(p, i, r, norm);
+      plan(p, i, r, norm, forecast(i));
       stage(p, i, src);
       src += r;
       total += n - p.drops;
     }
     if (total > capacity) {
       int need = total - capacity;
-      if (need > int(offers.size()))
+      if (need > int(ws->offers.size()))
         throw std::logic_error("no feasible allocation");
       // The total ordering also orders both offers of the same head.
-      if (need < int(offers.size()))
-        std::nth_element(offers.begin(), offers.begin() + need, offers.end());
+      if (need < int(ws->offers.size()))
+        std::nth_element(ws->offers.begin(), ws->offers.begin() + need,
+                         ws->offers.end());
       for (int i = 0; i < need; ++i)
-        ++plans[offers[i].head].drops;
+        ++ws->plans[ws->offers[i].head].drops;
       total = capacity;
     }
     commit(total);
     if (ranks || damage)
       for (int i = 0; i < h; ++i) {
-        auto &p = plans[i];
+        auto &p = ws->plans[i];
         if (ranks)
           ranks[i] = counts[i];
         if (damage)

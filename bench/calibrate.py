@@ -21,6 +21,9 @@ class Sensitivity:
         self.discount = discount
         self.gram = torch.zeros((model.layers, model.h, model.d), dtype=torch.float64)
         self.power = torch.zeros_like(self.gram)
+        self.readouts = torch.zeros(
+            (model.layers, model.h, model.d, model.d), dtype=torch.float64
+        )
 
     def __call__(self, i, args, y, gate):
         q, _, _, decay, left, right = args
@@ -32,6 +35,8 @@ class Sensitivity:
         # terms and the two directions suppressed by GroupNorm.
         response = (gate.square() * (gain.square() * norm).view(m.h, m.d)).mean(-1)
         scale = response / (y.var(-1, correction=0) + m.config["group_norm_epsilon"])
+        channels = y.double().transpose(0, 1)
+        self.readouts[i] += channels.mT @ channels
         z = q
         for j in range(self.horizon):
             # z is a future query pulled back through the intervening
@@ -49,7 +54,18 @@ class Sensitivity:
             a = x / x.mean((1, 2), keepdim=True).clamp_min(1e-20)
             return (a * 0.95 + 0.05).float().numpy()
 
-        return {"full": smooth(self.gram), "query": smooth(self.power)}
+        def frame(covariance):
+            return (
+                torch.linalg.eigh(covariance).eigenvectors.mT.flip(-2).float().numpy()
+            )
+
+        groups = self.readouts.view(-1, 3, *self.readouts.shape[1:]).sum(1)
+        return {
+            "full": smooth(self.gram),
+            "query": smooth(self.power),
+            "heads": frame(self.readouts),
+            "shared": frame(groups),
+        }
 
 
 def fit_rwkv(data, model, out):

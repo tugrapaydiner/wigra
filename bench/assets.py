@@ -39,6 +39,14 @@ ASSETS = {
             "model-00003-of-00003.safetensors": "6343bcd52c459df109c61be767a90beb2ce42d76ed8e3e822cd709b7e27d28e0",
         },
     ),
+    "pg": (
+        "datasets/emozilla/pg19-test",
+        "c5e39bf32e33f9111323aa68d7d9000d22722035",
+        "pg",
+        {
+            "test.parquet": "9aae5ddf035760257458cff08d2575d78a15f84eff867af7a87eff0681b01bfc",
+        },
+    ),
     "squad": (
         "datasets/rajpurkar/squad",
         "7b6d24c440a36b6815f21b70d25016731768db1f",
@@ -81,6 +89,8 @@ def prepare(root, component, verify_only):
                 source = "wikitext-2-raw-v1/" + file.replace(
                     ".parquet", "-00000-of-00001.parquet"
                 )
+            if component == "pg":
+                source = "data/test-00000-of-00001-29a571947c0b5ccc.parquet"
             if component == "squad":
                 source = "plain_text/" + file.replace(
                     ".parquet", "-00000-of-00001.parquet"

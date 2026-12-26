@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include <tuple>
 
 #include "codec.h"
 
@@ -11,7 +13,11 @@ class PeriodicMemory {
   int h, d, e, bits, group, period, block, size, filled = 0;
   std::vector<uint8_t> store;
   std::vector<_Float16> buffer;
-  std::vector<float> writes, column;
+
+  struct Workspace {
+    std::vector<float> writes, column;
+  };
+  std::shared_ptr<Workspace> ws = std::make_shared<Workspace>();
 
   void quantize(uint8_t *dst, const float *x) const {
     int limit = (1 << (bits - 1)) - 1;
@@ -71,10 +77,17 @@ public:
       throw std::invalid_argument("periodic state too large");
     store.resize(bytes);
     buffer.resize(pending);
-    column.resize(d);
-    writes.resize(size * period);
+    ws->column.resize(d);
+    ws->writes.resize(size * period);
   }
 
+  bool share_workspace(const PeriodicMemory &other) {
+    if (std::tie(h, d, e, period) !=
+        std::tie(other.h, other.d, other.e, other.period))
+      return false;
+    ws = other.ws;
+    return true;
+  }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }
@@ -82,7 +95,9 @@ public:
     return bytes(store) + bytes(buffer) + (period > 1 ? sizeof(filled) : 0);
   }
   size_t config_bytes() const { return 0; }
-  size_t workspace_bytes() const { return bytes(writes) + bytes(column); }
+  size_t workspace_bytes() const {
+    return bytes(ws->writes) + bytes(ws->column);
+  }
   void reset() {
     filled = 0;
     std::fill(store.begin(), store.end(), 0);
@@ -95,8 +110,8 @@ public:
     for (int i = 0; i < h; ++i) {
       size_t base = size_t(i) * (period - 1) * size;
       for (int j = 0; j < filled * size; ++j)
-        writes[j] = buffer[base + j];
-      float *cur = writes.data() + filled * size;
+        ws->writes[j] = buffer[base + j];
+      float *cur = ws->writes.data() + filled * size;
       for (int j = 0; j < d; ++j) {
         int a = i * d + j;
         cur[j] = decay ? decay[a] : alpha[i];
@@ -108,18 +123,19 @@ public:
       for (int c = 0; c < e; ++c) {
         auto src = store.data() + size_t(i * e + c) * (d / group) * block;
         for (int j = 0; j < d; j += group)
-          decode(column.data() + j, src + (j / group) * block);
+          decode(ws->column.data() + j, src + (j / group) * block);
         for (int t = 0; t <= filled; ++t) {
-          const float *u = writes.data() + t * size;
-          float pred = dot(column.data(), u + 2 * d, d);
+          const float *u = ws->writes.data() + t * size;
+          float pred = dot(ws->column.data(), u + 2 * d, d);
           float val = u[4 * d + c];
           for (int j = 0; j < d; ++j)
-            column[j] = column[j] * u[j] + pred * u[j + d] + u[j + 3 * d] * val;
+            ws->column[j] =
+                ws->column[j] * u[j] + pred * u[j + d] + u[j + 3 * d] * val;
         }
-        y[i * e + c] = dot(q + i * d, column.data(), d);
+        y[i * e + c] = dot(q + i * d, ws->column.data(), d);
         if (flush)
           for (int j = 0; j < d; j += group)
-            quantize(src + (j / group) * block, column.data() + j);
+            quantize(src + (j / group) * block, ws->column.data() + j);
       }
       if (!flush)
         for (int j = 0; j < size; ++j)

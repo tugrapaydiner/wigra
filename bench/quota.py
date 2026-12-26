@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from wigra import matrix, memory, row_bytes
+from wigra import matrix, memory, row_bytes, subspace
 from wigra.rwkv import RWKV7
 
 from .corpus import streams
@@ -35,14 +35,20 @@ def optimal_quotas(cost, total, lower):
     return result
 
 
-def fit(data, calibration, destination):
+def fit(data, calibration, destination, core=0, compact=False):
     model = RWKV7(
         data / "RWKV7-G1n-1.5B-20261212", lambda _: matrix(32, 64, 64, budget=524288)
     )
-    C = np.load(calibration)["full"]
+    with np.load(calibration) as stats:
+        C = stats["full"]
+        frames = stats["heads"] if core else None
+    cap = min(48, 64 - core)
     grid = np.array([4, 8, 12, 16, 20, 24, 32, 40, 48])
+    if core:
+        grid = np.unique(np.r_[1, 2, grid[grid <= cap], cap])
     bits = 8
-    unit = row_bytes(64, bits) * 2
+    base = core * row_bytes(64, bits) + 4
+    unit = row_bytes(64, bits) + row_bytes(64 - core, bits)
     loss = np.zeros((model.layers, model.h, len(grid)))
 
     def normalize(y):
@@ -59,15 +65,17 @@ def fit(data, calibration, destination):
         inputs = [a.contiguous().numpy() for a in args]
         target = normalize(y)
         for j, r in enumerate(grid):
-            state = memory(
-                32,
-                64,
-                64,
-                budget=int(32 * (4 + r * unit)),
-                bits=bits,
-                policy="fixed",
-                metric=C[i],
-            )
+            options = {
+                "budget": int(32 * (base + r * unit)),
+                "bits": bits,
+                "policy": "fixed",
+                "metric": C[i],
+                "cap": cap,
+            }
+            if core:
+                state = subspace(frames[i], 64, core, compact=compact, **options)
+            else:
+                state = memory(32, 64, 64, **options)
             read = torch.from_numpy(state.affine(*inputs))
             loss[i, :, j] += (
                 ((normalize(read) - target).square() * scale).mean((0, 2)).numpy()
@@ -81,14 +89,16 @@ def fit(data, calibration, destination):
         model.hidden(ids)
         print("measured", idx, flush=True)
     cost = np.array(
-        [[np.interp(np.arange(49), grid, row) for row in layer] for layer in loss]
+        [[np.interp(np.arange(cap + 1), grid, row) for row in layer] for layer in loss]
     )
     quotas = {}
     for budget in [1152, 2304, 4352]:
-        total = 32 * (budget - 4) // unit
-        quotas[str(budget)] = np.stack(
-            [optimal_quotas(table, total, max(4, total // 64)) for table in cost]
-        )
+        total = 32 * (budget - base) // unit
+        lower = max(1 if core else 4, total // 64)
+        if total < lower * 32 or total > cap * 32:
+            continue
+        key = f"{budget}_{core}" if core else str(budget)
+        quotas[key] = np.stack([optimal_quotas(table, total, lower) for table in cost])
     np.savez(destination, **quotas, loss=loss, grid=grid)
 
 
@@ -98,6 +108,8 @@ if __name__ == "__main__":
     parser.add_argument("calibration", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--core", type=int, default=0, choices=[0, 8, 16, 24, 32])
+    parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
-    fit(args.data, args.calibration, args.out)
+    fit(args.data, args.calibration, args.out, args.core, args.compact)
