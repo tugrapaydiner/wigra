@@ -116,8 +116,8 @@ def bolt_products(method, length, observed, batch, steps, transformed, direct):
         encode = 4 * probes * n * d
     elif method in ("wigra", "fixed", "mixed", "mass", "energy"):
         encode = 6 * probes * n * d
-    elif method == "page":
-        # SVD is a quality-only reference, outside the GEMM envelope.
+    elif method in ("page", "numpyguard", "numpyquota"):
+        # SVD and explicit Sylvester matrix products are quality references.
         return None, None
     common = 2 * heads * batch * steps * d
     if direct:

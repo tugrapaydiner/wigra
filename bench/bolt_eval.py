@@ -20,6 +20,8 @@ from . import tasks
 from .assets import BOLT
 from .costs import bolt_products
 
+ALTERNATE = {"numpyguard", "numpyquota"}
+
 BASIS = {
     "direction": {},
     "guarded": {"reserve": 0.9, "downstream": True},
@@ -46,10 +48,12 @@ BASIS = {
 def parameters(args, budget):
     transform = (
         torch.load(args.data / "transform.pt", weights_only=True)
-        if set(args.methods) & BASIS.keys()
+        if set(args.methods) & (BASIS.keys() | ALTERNATE)
         else None
     )
-    if any(BASIS.get(name, {}).get("downstream") for name in args.methods):
+    if "numpyguard" in args.methods or any(
+        BASIS.get(name, {}).get("downstream") for name in args.methods
+    ):
         for key, value in torch.load(
             args.data / "response.pt", weights_only=True
         ).items():
@@ -64,6 +68,14 @@ def parameters(args, budget):
 def compress_method(name, dense, q, budget, transform=None, svd=None):
     if name == "dense":
         return dense
+    if name in ALTERNATE:
+        from .bolt_replica import Memory
+
+        return Prefix(
+            dense.length,
+            dense.local,
+            Memory(dense.global_kv.pairs, q, transform, budget, name == "numpyguard"),
+        )
     if name == "cobra":
         return Prefix(dense.length, dense.local, svd.encode(dense.global_kv.pairs))
     if name == "rdkv":
@@ -255,7 +267,7 @@ def evaluate(args):
                                 str(int(row.precision.sum()))
                                 for row in prompt.global_kv.rows.values()
                             )
-                            if method in BASIS
+                            if method in BASIS or method in ALTERNATE
                             else "",
                             prefill_s=round(prefill_s, 6),
                             encode_s=round(encode_s, 6),

@@ -41,6 +41,14 @@ def catalog():
             "runner": parent["runner"],
             "args": {**parent["args"], "methods": methods},
         }
+    experiments["bolt_replica"] = {
+        "runner": "bolt_eval",
+        "args": {
+            **experiments["bolt_pg"]["args"],
+            "methods": ["numpyguard", "numpyquota"],
+            "count": 32,
+        },
+    }
     return experiments
 
 

@@ -230,3 +230,20 @@ python -m bench.evidence "$OUT" step_language step_ledger step_pg time_step memo
 python -m bench.report "$CLEAN" "$CLEAN/step.json" \
   rwkv_primary rwkv_ledger rwkv_pg step_language step_ledger step_pg time_step memory_step
 ```
+
+### Independent cache implementation
+
+The [NumPy and SciPy path](bench/bolt_replica.py) recomputes the
+first-order price, chooses upgrades by a heap, computes quantizer levels
+on the positive half of the sphere and uses explicit Sylvester matrices.
+It packs the coefficients with NumPy. This is a quality replication
+outside the compute cap. The model forward pass, weights, calibration
+arrays, rotation seed and prompt construction are shared. The first 32
+books in the fixed PG-19 permutation are paired with the corresponding
+native results. Compare on those same books by running
+
+```sh
+python -m bench.suite "$DATA" "$OUT" bolt_replica
+python -m bench.evidence "$OUT" bolt_replica --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/cache_replication.json" bolt_pg bolt_replica
+```

@@ -76,7 +76,7 @@ def dimensions(spec):
         if strata == ["squad"]:
             units = range(48)
         elif strata == ["pg"]:
-            units = range(100)
+            units = np.random.default_rng(38172).permutation(100)[: opts.get("count")]
         else:
             units = BOLT[opts["length"]]
     else:
@@ -177,10 +177,10 @@ def resource(row, runner, opts):
                     and all(x <= y <= 6 * x for x, y in zip(r, p, strict=True)),
                     "bit allocation",
                 )
-        if name == "page":
+        if name in ("page", "numpyguard", "numpyquota"):
             require(
                 row["encode_products"] is None and row["read_products"] is None,
-                "page control",
+                "uncertified reference",
             )
         else:
             limit = 6 * n * d * d + 2 * 56 * batch * steps * d * (n + steps + d + 6)

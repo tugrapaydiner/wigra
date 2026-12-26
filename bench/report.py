@@ -220,6 +220,44 @@ def replication(plan, tables):
     return results
 
 
+def replicate_cache(tables, specs):
+    subset = specs["bolt_replica"]
+    native = tables["bolt_pg"]
+    numpy = tables["bolt_replica"]
+    names = ["guarded", "quota"]
+    copies = ["numpyguard", "numpyquota"]
+    y = matrix(native, subset, names, "kl")
+    z = matrix(numpy, subset, copies, "kl")
+    out = {"units": len(y)}
+    for u in dimensions(subset)[0]:
+        require(
+            all(
+                native[u, "pg", "dense"][k] == numpy[u, "pg", "dense"][k]
+                for k in ("nll_sum", "tokens", "correct", "global_bytes")
+            ),
+            "different dense reference",
+        )
+    for label, x in (("native", y), ("numpy", z)):
+        advantage = x[:, 1:2] - x[:, 0:1]
+        ci = intervals(advantage, 0.025, 100000, 38172, bounded=False)["envelope"]
+        out[label] = {
+            "mean_kl": dict(zip(names, x.mean(0).tolist(), strict=True)),
+            "guarded_advantage": float(advantage.mean()),
+            "interval_95": ci[:, 0].tolist(),
+        }
+    out["mean_absolute_kl_difference"] = dict(
+        zip(names, np.abs(y - z).mean(0).tolist(), strict=True)
+    )
+    for key in ("ranks", "bitplanes", "global_bytes"):
+        same = [
+            int(native[u, "pg", a][key] == numpy[u, "pg", b][key])
+            for u in dimensions(subset)[0]
+            for a, b in zip(names, copies, strict=True)
+        ]
+        out[key + "_match_fraction"] = float(np.mean(same))
+    return out
+
+
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
@@ -282,6 +320,8 @@ def analyze(directory, names):
                     for i, m in enumerate(methods)
                 },
             }
+    if {"bolt_pg", "bolt_replica"} <= tables.keys():
+        extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:
         result["supplementary"] = extra
     return result
