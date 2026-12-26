@@ -87,6 +87,32 @@ $(r_h^*+0.5)/(r_h+0.5)$, where $r_h^*$ is its fitted quota and $r_h$ its
 incoming rank. This permits transfers while discouraging large deviations
 from the fitted profile.
 
+## NVIDIA Nemotron 3.5 Bolt E2B
+
+The [Bolt adapter](wigra/bolt.py) runs the BF16 text tower with the stock
+Transformers weights. This model uses sliding attention and shared global
+KV. Here WIGRA prices writes to a completed prefix at the prefill boundary.
+The local windows and the continuation remain exact. Report global prefix,
+total retained state and peak process memory separately. Prefill is dense.
+
+The [direction allocator](wigra/directions.py) trades the number of active
+basis directions against coefficient precision. Each source receives a
+protected share in `guarded`, then competes for the remaining bits. The
+`quota` variant fixes the total bits per matrix and reallocates within it.
+The `directguard` path evaluates attention with packed factors and a
+transformed probability vector. It can give different logits from
+reconstruction followed by BF16 scaled dot-product attention.
+
+The comparisons include adaptations of [KIVI](https://arxiv.org/abs/2402.02750),
+[TurboQuant-MSE](https://arxiv.org/abs/2504.19874),
+[SnapKV](https://arxiv.org/abs/2404.14469),
+[StreamingLLM](https://arxiv.org/abs/2309.17453),
+[RDKV](https://arxiv.org/abs/2605.08317) and
+[KV-COBRA](https://arxiv.org/abs/2609.24298).
+All run in the same checkpoint and prompt harness. The code uses its own
+CPU packing and kernels. The [derivation](THEORY.md) specifies the
+forecasts, approximations and accounting conventions.
+
 ## Reproduction
 
 Use a fresh environment from the repository root. Set `DATA` to a directory
@@ -107,6 +133,19 @@ python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas-16-compact.n
 python -m bench.recurrent "$DATA" "$DATA/scores.csv" --split validation \
   --length 512 --budget 2304 --compact \
   --methods dense fixed tuned anchored weighted16 branch16 adaptive16 causal16
+```
+
+For the global cache comparison, fit the transforms and downstream costs
+on the training split. Use a new destination for each evaluation.
+
+```sh
+python -m bench.assets "$DATA" bolt wiki squad
+python -m bench.transform "$DATA" "$DATA/transform.pt" --threads 2
+python -m bench.response "$DATA" "$DATA/response.pt" --threads 2
+python -m bench.transform "$DATA" "$DATA/cobra.pt" --svd --threads 2
+python -m bench.bolt_eval "$DATA" "$DATA/bolt.csv" --split validation \
+  --tasks wiki --length 1024 --tail 64 --bits 3.125 --threads 2 \
+  --methods guarded directguard guardrate guardstatic quota cobra rdkv kivi32
 ```
 
 Compare results by article and method. Numerical results can depend on CPU

@@ -378,3 +378,125 @@ total equal to the overflow. This gives a lower bound conditional on
 the action menu and exact number of removals. Its use of future reads
 makes it unavailable at inference. It is separate from Proposition 1,
 which is causal and concerns the prescribed metric before packing.
+
+## Attention memory at a block boundary
+
+[NVIDIA Nemotron 3.5 Bolt E2B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16)
+has a transformer text tower. The allocation problem here is compression of
+a **completed global KV prefix**. It is a second application of write-time
+pricing. It does not turn the checkpoint into a delta recurrence. The three
+global sources at zero-based layers 4, 9 and 14 serve seven attention layers
+in total. Shared readers all contribute to the metric for source 14.
+Observation uses the last 16 prefix queries after rotary embedding and the
+causal masks at their original positions. Questions and continuations arrive
+after compression.
+
+### The price of one correction
+
+For one query let $p=\operatorname{softmax}(Kq)$ and $y=V^\top p$. Bolt uses
+unit logit scaling. For a perturbation $e$ to value row $i$, the squared
+read change is $p_i^2\Vert e\Vert^2$. For a perturbation to key row $i$,
+write $y_{-i}$ for the read excluding that row. The relative probabilities
+of the remaining rows stay fixed. Hence the exact squared change is
+
+$$
+\left[\operatorname{sigmoid}(\operatorname{logit}(p_i)+q^\top e)-p_i\right]^2
+\Vert v_i-y_{-i}\Vert^2.
+$$
+
+The row-based control stores a low-bit base plus selected rank-one
+corrections $e_i r_i^\top$ at unit cost, including the row index and scale.
+It ranks the reduction in these single-row losses summed over observations.
+The approach treats different errors as additive. They can interact in a
+shared softmax, so this is a proxy for a whole block.
+
+### Pricing feature directions
+
+Separate the first four rows, which will be kept exactly. Center the remaining
+rows of each source matrix $X$ by a stored FP16 mean $m$. Fit a fixed
+analysis matrix $E$ and inverse $B$ on training documents. With feature
+scatter $S$ and a metric $W$ scaled to unit mean diagonal, take
+$LL^\top=0.9W+0.1I$ and let $U$ diagonalize $L^\top S L$. Then
+$E=LU$ and $B=E^{-1}$. Use observed query second moments for keys and
+output projection Gram matrices for values. Multiplication by $E$ transforms
+the smoothed metric to Euclidean loss. Projecting in these coordinates is
+related to [attention-guided SVD](https://arxiv.org/abs/2610.06927) and
+[KV-COBRA](https://arxiv.org/abs/2609.24298).
+
+Each row of $Z=((X-\mathbf1 m^\top)E)^\top$ contributes one outer product
+$Z_j^\top B_j$. Zero the first four positions in $Z$. Allocate
+$b_j\in\{0,\dots,6\}$ bits per token to direction $j$. A zero omits it,
+the first bit admits a rank unit, and further bits improve precision.
+Reported ranks count active directions and exclude the mean and exact rows.
+A signed orthonormal Walsh–Hadamard transform along tokens precedes scalar
+quantization using spherical Lloyd–Max centroids as in
+[TurboQuant](https://arxiv.org/abs/2504.19874). This fast transform is
+not Haar-distributed, so the spherical distortion curve is a model.
+
+For the live forecast consider independent, zero-mean coefficient errors
+of equal variance across token positions. With $a_j$ the key synthesis row,
+first-order sensitivity summed over observed queries $s$ is
+
+$$
+I_{K,j}=\sum_s (q_s^\top a_j)^2
+\sum_{i\ge4}p_{si}^2(1-p_{si})^2\Vert v_i-y_{s,-i}\Vert^2,
+\qquad
+I_{V,j}=\sum_s\sum_{i\ge4}p_{si}^2.
+$$
+
+The value expression uses the smoothed output metric. The key expression
+follows by differentiating the preceding sigmoid. The actual roundoff may
+be correlated and the read distribution may shift after the prefix.
+A training prior $I_0$ estimates the per-source sensitivity to isotropic
+noise over 64 observation positions. For a live window of $w$ positions
+use $0.75 I_0 + 0.25(64/w)I_j$. The downstream variant further multiplies
+this by $\kappa/I_0$, where $\kappa$ is the training KL caused by quantizing
+just that matrix at three bits, divided by the training coefficient energy.
+All sources use held-fixed calibration transforms at evaluation.
+
+Let $a_j^*$ be this sensitivity estimate times $\Vert Z_j\Vert^2$.
+For a uniform point on the unit sphere in $n$ dimensions, the density
+of one coordinate is proportional to $(1-x^2)^{(n-3)/2}$. Integration
+over each code interval gives the expected squared vector error $D_b$
+with $D_0=1$. At every evaluated length the code checks that
+$D_{b-1}-D_b$ is positive and decreasing. Each one-bit upgrade then has
+equal cost and decreasing benefit $a_j^*(D_{b-1}-D_b)$. As in Proposition 1,
+the largest feasible benefits optimize this separable objective. For a
+protected share, first take the best upgrades up to each matrix's floor,
+then pool the remainder. This is exact for the proxy and the reserved
+metadata. It gives no guarantee for language-model KL.
+
+### Storage and direct reads
+
+For each of the six $n\times d$ matrices reserve $2sd$ bytes for $s$
+exact initial tokens, $2d$ for the mean, $d$ precision tags, $2d$ norm
+bytes and $n\sum_j b_j/8$ payload bytes. Dropped directions need no
+stored norm. Actual array sizes therefore can be slightly smaller than
+the reservation. The 12 local windows and exact continuation are shared
+costs. A single prompt with at least 511 tokens uses 6,279,168 local bytes.
+The cursor reserves another 18,432 bytes per continuation token per
+branch. Static model tensors, fitted transforms, codebooks, allocation
+metadata of Python objects and temporary tensors are separate.
+
+Let $T$ be the orthogonal token transform, and $C$ the decoded coefficients
+in the transformed domain. The centered reconstruction is $T C^\top B$.
+Compute scores as $(Q B^\top C)T^\top$ and value reads as
+$(P T) C^\top B$. Restore the mean analytically. Replace sink logits with
+the exact ones, include the uncompressed suffix in the same softmax,
+then separate exact rows before pooling the compressed values. Streaming
+the two products with $C$ requires a single decoded coefficient row.
+For $m$ query rows, rank $r$ and prefix length $n$, this costs
+$O(m[rd+rn+n\log n])$ per matrix. It avoids a full reconstructed KV
+matrix. The FP32 accumulation differs from reconstructing BF16 inputs
+for standard SDPA, so these two paths are separate measurements.
+
+Dense prefill remains necessary. Encoding has $O(nd^2)$ feature projection,
+$O(nd\log n)$ token transforms and $O(db_{\max}\log(db_{\max}))$ sorting
+per matrix, plus $O(w h d(n+d))$ for $h$ observed query heads. These costs
+amortize over the number of reads of the same prefix. The block method
+does not make cache growth independent of context length. For 16 observed
+positions and $n\ge1024$, the benchmark caps global matrix products at
+$16nd^2$ multiplies to encode, and $6nd^2+2\cdot56m d(n+t+d+6)$ to
+read a suffix of length $t$ across $m/t$ branches. The two envelopes
+exclude scalar codecs, common checkpoint computations and the page SVD.
+Timings cover those operations as well.
