@@ -1,0 +1,11 @@
+# CPython 3.12, Linux x86-64. Install the CPU build of PyTorch first.
+numpy==2.3.5
+pybind11==3.0.1
+pyarrow==27.0.0
+safetensors==0.8.0
+setuptools==84.2.1
+wheel==0.48.0
+scipy==1.17.0
+tokenizers==0.22.2
+torch==2.8.0
+transformers==5.15.0

@@ -23,6 +23,9 @@ def memory(
     relative: float = 0,
     weights=(),
     quotas=(),
+    metric=None,
+    anchor: float = 0,
+    friction: float = 1,
 ) -> RankMemory:
     """Build a streaming recurrence from a persistent state budget in bytes.
 
@@ -31,10 +34,21 @@ def memory(
     The relative exponent scales scores by inverse post-write state energy
     raised to this power. Static weights can encode per-head sensitivity.
 
+    A positive anchor uses quotas as soft targets. Friction multiplies
+    the forecast cost of donating an incumbent rank and must be at least one.
+
     Pass finite NumPy arrays with normalized keys and gates in [0,1] for
     alpha and [0,2] for beta. The caller supplies query scaling. Use
     run(q,k,v,alpha,beta) for successive chunks and reset() between streams.
     """
+    diagonal = []
+    if metric is not None:
+        import numpy as np
+
+        metric = np.asarray(metric)
+        if metric.shape != (heads, key_dim):
+            raise ValueError("metric must have shape [heads, key_dim]")
+        diagonal = metric.ravel().tolist()
     if cap is None:
         cap = min(key_dim, value_dim)
     unit = row_bytes(key_dim, bits) + row_bytes(value_dim, bits)
@@ -51,7 +65,27 @@ def memory(
         relative,
         list(weights),
         list(quotas),
+        diagonal,
+        anchor,
+        friction,
     )
     if obj.state_bytes > budget:
         raise ValueError("allocated state exceeds budget")
     return obj
+
+
+def matrix(heads, key_dim, value_dim, *, budget, bits=32, policy="gated"):
+    """Largest uniform key width that fits, including IA diagonal statistics.
+
+    A reduced-width run takes and normalizes a leading coordinate projection
+    of each query and key. Affine transitions require the original width.
+    """
+    from ._native import MatrixMemory
+
+    for width in range(key_dim, 0, -1):
+        nbytes = value_dim * row_bytes(width, bits)
+        if policy == "ia":
+            nbytes += width * 4
+        if heads * nbytes <= budget:
+            return MatrixMemory(heads, key_dim, value_dim, width, bits, policy)
+    raise ValueError("budget cannot hold one key coordinate")

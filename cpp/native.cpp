@@ -1,3 +1,5 @@
+#include "dense.h"
+#include "packed.h"
 #include "rank.h"
 #include <climits>
 #include <pybind11/numpy.h>
@@ -74,12 +76,14 @@ template <class T> void common(py::class_<T> &cls) {
 }
 
 PYBIND11_MODULE(_native, m) {
+  bind_packed(m);
   auto rank = py::class_<RankMemory>(m, "RankMemory");
   rank.def(py::init<int, int, int, int, int, const std::string &, int, int,
-                    float, std::vector<float>, std::vector<int>>(),
+                    float, std::vector<float>, std::vector<int>,
+                    std::vector<float>, float, float>(),
            "heads"_a, "key_dim"_a, "value_dim"_a, "ranks"_a, "bits"_a,
            "policy"_a, "floor"_a, "cap"_a, "relative"_a, "weights"_a,
-           "quotas"_a);
+           "quotas"_a, "metric"_a, "anchor"_a, "friction"_a);
   rank.def("dense", [](RankMemory &memory) {
     py::array_t<float> dense(
         {memory.heads(), memory.dim(), memory.value_dim()});
@@ -87,5 +91,9 @@ PYBIND11_MODULE(_native, m) {
     return dense;
   });
   common(rank);
+  auto dense = py::class_<MatrixMemory>(m, "MatrixMemory");
+  dense.def(py::init<int, int, int, int, int, const std::string &>(), "heads"_a,
+            "key_dim"_a, "value_dim"_a, "width"_a, "bits"_a, "policy"_a);
+  common(dense);
 }
 } // namespace wigra

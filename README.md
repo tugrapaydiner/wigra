@@ -42,3 +42,48 @@ The `fixed` policy disables rank transfers, `spectral` applies fixed-quota
 spectral truncation, `write_energy` replaces the admission score with write
 energy and `no_rotation` permits only coordinate removals. The FP64 oracle
 in `wigra.reference` allocates globally by singular values.
+
+## Recurrent checkpoint
+
+[RWKV-7 G1n 1.5B](https://huggingface.co/RWKV/RWKV7-G1n-1.5B-20261212)
+has a matrix recurrence in every layer. The CPU implementation uses its
+published equations and checkpoint projections. All 24 layers advance from
+empty state. The affine transition below uses the key-by-value convention.
+
+$$
+S_t=(\mathrm{diag}(d_t)+l_t r_t^\top) S_{t-1}+k_t v_t^\top.
+$$
+
+The [training pass](bench/calibrate.py) estimates the diagonal of the
+discounted read sensitivity on eight WikiText-2 training articles. It weights
+read variance by squared gate, GroupNorm gain and output projection norm.
+A [second pass](bench/quota.py) uses six other training articles to fit a
+strong static competitor, minimizing interpolated per-head read errors under
+the same rank constraint by dynamic programming. Both passes see dense
+training trajectories only.
+
+The optional quota prior multiplies both marginal costs for head $h$ by
+$(r_h^*+0.5)/(r_h+0.5)$, where $r_h^*$ is its fitted quota and $r_h$ its
+incoming rank. This permits transfers while discouraging large deviations
+from the fitted profile.
+
+## Reproduction
+
+Use a fresh environment from the repository root. Set `DATA` to a directory
+outside the checkout. The asset loader checks pinned revisions and SHA-256
+digests. Checkpoint and dataset terms apply at their respective sources.
+
+```sh
+export CC=gcc CXX=g++ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+python -m pip install -r bench/requirements.txt
+WIGRA_NATIVE=1 python -m pip install -e . --no-build-isolation
+python -m bench.assets "$DATA" rwkv wiki
+python -m bench.calibrate "$DATA" "$DATA/calibration.npz"
+python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas.npz"
+python -m bench.recurrent "$DATA" "$DATA/scores.csv" --split validation \
+  --length 512 --budget 2304 --methods dense fixed tuned anchored
+```
+
+Compare results by article and method. Numerical results can depend on CPU
+vector instructions and library versions.

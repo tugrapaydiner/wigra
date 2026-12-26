@@ -31,10 +31,10 @@ class RankMemory {
   Codec key, value;
   int stride;
   bool fixed, spectral, rotate, novelty;
-  float relative;
+  float relative, anchor, friction;
   std::vector<uint8_t> storage, staged;
   std::vector<int> counts;
-  std::vector<float> priority;
+  std::vector<float> priority, metric;
   std::vector<int> quotas;
   std::vector<float> factors, energy, residual, gram, eigen, work;
   std::vector<Offer> offers;
@@ -44,12 +44,27 @@ class RankMemory {
   float *u(int i) { return x(i) + d; }
   uint8_t *slot(int i) { return storage.data() + stride * i; }
 
+  float weighted(int head, const float *a, const float *b) const {
+    if (metric.empty())
+      return dot(a, b, d);
+    const float *w = metric.data() + head * d;
+    float partial[8] = {};
+    int j = 0;
+    for (; j + 7 < d; j += 8)
+      for (int l = 0; l < 8; ++l)
+        partial[l] += a[j + l] * b[j + l] * w[j + l];
+    float total = std::accumulate(partial, partial + 8, 0.f);
+    for (; j < d; ++j)
+      total += a[j] * b[j] * w[j];
+    return total;
+  }
+
   // Reduce a fixed-rank head by its least singular direction. The
   // Householder transform moves that direction to the final column.
-  void truncate_spectral(int start, int n) {
+  void truncate_spectral(int head, int start, int n) {
     for (int j = 0; j < n; ++j)
       for (int i = 0; i <= j; ++i)
-        gram[i + j * n] = dot(x(start + i), x(start + j), d);
+        gram[i + j * n] = weighted(head, x(start + i), x(start + j));
     int info = 0, length = static_cast<int>(work.size());
     ssyev_("V", "U", &n, gram.data(), &n, eigen.data(), work.data(), &length,
            &info);
@@ -71,8 +86,8 @@ class RankMemory {
     int n = p.n, base = 0;
     if (spectral) {
       if (n > quotas[head]) {
-        truncate_spectral(base, n);
-        p.first = dot(x(n - 1), x(n - 1), d);
+        truncate_spectral(head, base, n);
+        p.first = weighted(head, x(n - 1), x(n - 1));
         p.drops = 1;
       }
       return;
@@ -82,7 +97,7 @@ class RankMemory {
     float total = 0;
     for (int i = 0; i < n; ++i) {
       auto a = x(base + i);
-      energy[i] = dot(a, a, d);
+      energy[i] = weighted(head, a, a);
       total += energy[i];
     }
     if (!std::isfinite(total))
@@ -96,7 +111,7 @@ class RankMemory {
       double cosine = 1, sine = 0;
       for (int j = 0; j < r; ++j) {
         double a = energy[j], b = energy[r];
-        double cross = rotate ? dot(x(base + j), x(base + r), d) : 0;
+        double cross = rotate ? weighted(head, x(base + j), x(base + r)) : 0;
         double diff = a - b, gap = std::sqrt(diff * diff + 4 * cross * cross);
         double hi = (a + b + gap) / 2;
         double lo = hi > 0 ? std::max(0., (a * b - cross * cross) / hi) : 0.;
@@ -137,6 +152,12 @@ class RankMemory {
       float denom = std::max(total, 1.e-20f);
       scale /= relative == 1 ? denom : std::pow(denom, relative);
     }
+    if (anchor > 0) {
+      // A multiplicative prior shrinks the allocation toward fitted quotas
+      // without making any column mandatory beyond the floor.
+      float ratio = (quotas[head] + .5f) / (r + .5f);
+      scale *= anchor == 1 ? ratio : std::pow(ratio, anchor);
+    }
     if (!std::isfinite(scale))
       throw std::overflow_error("nonfinite forecast");
     p.drops = std::max(0, p.n - upper);
@@ -144,7 +165,8 @@ class RankMemory {
       costs[0] = write_norm;
     costs[1] = std::max(costs[0], costs[1]);
     for (int i = p.drops; i < m; ++i)
-      offers.push_back({costs[i] * scale, head, i});
+      offers.push_back(
+          {costs[i] * scale * (p.n - i <= r ? friction : 1.f), head, i});
   }
 
   // Return the number of candidate directions and the energy of the
@@ -287,13 +309,15 @@ class RankMemory {
 public:
   RankMemory(int heads, int dim, int vdim, int ranks, int bits,
              const std::string &policy, int floor, int cap, float power,
-             std::vector<float> weights, std::vector<int> limits)
+             std::vector<float> weights, std::vector<int> limits,
+             std::vector<float> diagonal, float strength, float hold)
       : h(heads), d(dim), e(vdim), capacity(ranks), lower(floor), upper(cap),
         key(dim, bits), value(vdim, bits), stride(key.stride + value.stride),
         fixed(policy == "fixed" || policy == "spectral"),
         spectral(policy == "spectral"), rotate(policy != "no_rotation"),
-        novelty(policy == "write_energy"), relative(power),
-        priority(std::move(weights)), quotas(std::move(limits)) {
+        novelty(policy == "write_energy"), relative(power), anchor(strength),
+        friction(hold), priority(std::move(weights)),
+        metric(std::move(diagonal)), quotas(std::move(limits)) {
     if (h <= 0 || h > 1024 || d <= 0 || d > 4096 || lower < 0 || upper < 1 ||
         upper > std::min(d, e) || lower > upper || ranks < 1 ||
         ranks < lower * h || ranks > upper * h ||
@@ -303,6 +327,14 @@ public:
       throw std::invalid_argument("unknown allocation policy");
     if (!(power >= 0 && power <= 1))
       throw std::invalid_argument("relative must be in [0,1]");
+    if (!metric.empty() &&
+        (int(metric.size()) != h * d ||
+         !std::all_of(metric.begin(), metric.end(),
+                      [](float a) { return a > 0 && std::isfinite(a); })))
+      throw std::invalid_argument("expected a positive diagonal per head");
+    if (!(anchor >= 0 && anchor <= 8 && friction >= 1 && friction <= 1000) ||
+        (anchor > 0 && (fixed || quotas.empty())))
+      throw std::invalid_argument("invalid quota strength or transfer cost");
     if (priority.empty())
       priority.assign(h, 1);
     if (int(priority.size()) != h ||
@@ -313,7 +345,7 @@ public:
       for (int i = 0; i < h; ++i)
         quotas.push_back(ranks / h + (i < ranks % h));
     if (!quotas.empty() &&
-        (!fixed || int(quotas.size()) != h ||
+        ((!fixed && anchor == 0) || int(quotas.size()) != h ||
          !std::all_of(quotas.begin(), quotas.end(),
                       [&](int r) { return r >= floor && r <= cap; }) ||
          std::accumulate(quotas.begin(), quotas.end(), 0) != ranks))
@@ -338,7 +370,9 @@ public:
   int dim() const { return d; }
   int value_dim() const { return e; }
   size_t state_bytes() const { return bytes(storage) + bytes(counts); }
-  size_t config_bytes() const { return bytes(priority) + bytes(quotas); }
+  size_t config_bytes() const {
+    return bytes(priority) + bytes(metric) + bytes(quotas);
+  }
   size_t workspace_bytes() const {
     return bytes(staged) + bytes(factors) + bytes(energy) + bytes(residual) +
            bytes(offers) + bytes(plans) + bytes(gram) + bytes(eigen) +
