@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .suite import catalog, parse_runs, protocol
+from .suite import catalog, paper_protocol, parse_runs, protocol
 
 CASES = (
     "random",
@@ -33,7 +33,7 @@ BOLT = {
 }
 # fmt: on
 # CSV fields retained after removing concurrent-run durations. Each suite
-# fixes its remaining settings in protocol.json.
+# fixes its remaining settings through the experiment catalog.
 FIELDS = {
     "stream_replica": "seed case method state probes hits alternate_hits same_label rank_entries rank_matches squared_difference",
     "continuation": "split unit mode method length steps full_nll full_correct block_nll single_nll block_kl single_kl layout_kl block_agree single_agree layout_agree block_max single_max",
@@ -96,12 +96,18 @@ def dimensions(spec):
         strata = opts["tasks"]
         if strata == ["squad"]:
             units = range(48)
+        elif strata == ["paper"]:
+            units = paper_protocol()["articles"]
+        elif strata == ["support", "replacement"]:
+            units = paper_protocol()["questions"]
         elif strata == ["pg"]:
             units = np.random.default_rng(38172).permutation(100)[: opts.get("count")]
         else:
             units = BOLT[opts["length"]]
     else:
-        if opts["split"] == "pg":
+        if opts["split"] == "papers":
+            units = paper_protocol()["articles"]
+        elif opts["split"] == "pg":
             units = np.random.default_rng(38172).permutation(100)[: opts.get("count")]
         else:
             units = sorted(RWKV)[: opts.get("count")]
@@ -181,7 +187,7 @@ def resource(row, runner, opts):
             and 1 <= min(row["retained"]) <= max(row["retained"]) <= n,
             "invalid retained lengths",
         )
-        if row["task"] in ("pg", "wiki"):
+        if row["task"] in ("pg", "wiki", "paper"):
             require(steps == opts["tail"], "tail length")
         if row["ranks"]:
             r = row["ranks"]
@@ -198,7 +204,7 @@ def resource(row, runner, opts):
                     and all(x <= y <= 6 * x for x, y in zip(r, p, strict=True)),
                     "bit allocation",
                 )
-        if name in ("page", "numpyguard", "numpyquota"):
+        if name in ("page", "numpyguard", "numpyquota", "numpyrate"):
             require(
                 row["encode_products"] is None and row["read_products"] is None,
                 "uncertified reference",
@@ -282,14 +288,14 @@ def validate(row, runner, opts):
                 "invalid sequence likelihood",
             )
         else:
-            reading = row["task"] in ("pg", "wiki")
+            reading = row["task"] in ("pg", "wiki", "paper")
             target = (
                 8
                 if runner == "ledger"
                 else opts["tail"]
                 if reading
                 else 1
-                if row["task"] == "squad"
+                if row["task"] in ("squad", "support", "replacement")
                 else 4
             )
             require(n == target and 0 <= row["matched"] <= n, "number of answers")
@@ -562,7 +568,10 @@ def read(directory, name):
                     signature += (row["decode_bytes"] - row["prefix_bytes"],)
                 require(
                     paired.setdefault(
-                        index[:1] if runner == "routing" else index[:2], signature
+                        index[:1]
+                        if runner == "routing" or name == "paper_qa"
+                        else index[:2],
+                        signature,
                     )
                     == signature,
                     "unpaired observations",

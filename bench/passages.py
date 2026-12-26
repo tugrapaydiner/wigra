@@ -13,8 +13,8 @@ from wigra.rwkv import Trie
 
 from .assets import BOLT, RWKV
 from .corpus import articles, books, streams
-from .suite import protocol
-from .tasks import _chat, squad
+from .suite import catalog, paper_protocol, protocol
+from .tasks import _chat, _labels, squad
 
 
 def boundaries(data, split):
@@ -56,7 +56,7 @@ def eligibility(data, encode, lengths):
     return {n: len(v) for n, v in original.items()}
 
 
-def usage(data, encode, bos, model):
+def usage(data, encode, bos, model, papers=False):
     rwkv = model == "rwkv"
     n = 513 if rwkv else 1089
     sizes = [n] if rwkv else [n, 2049, 4097]
@@ -76,7 +76,7 @@ def usage(data, encode, bos, model):
     def overlap(docs):
         return sum(g in ref for _, ids in docs for g in grams(ids))
 
-    return {
+    checks = {
         "fit_passages": len(fit),
         "fit_articles": len(source(fit)),
         "additional_quota_articles": len(source(quota) - source(fit)),
@@ -84,6 +84,43 @@ def usage(data, encode, bos, model):
         "wiki_shared_16grams": overlap(streams(data, "test", encode, n, bos=bos)),
         "pg_shared_16grams": overlap(books(data, encode, n, bos=bos)),
     }
+
+    if papers:
+        from .papers import passages
+
+        selected = list(passages(data, encode, n, bos=bos))
+        if [i for i, _ in selected] != paper_protocol()["articles"]:
+            raise ValueError("unexpected article selection")
+        checks["papers"] = len(selected)
+        checks["papers_shared_16grams"] = overlap(selected)
+    return checks
+
+
+def paired_questions(data, tok):
+    from .papers import questions
+
+    args = catalog()["paper_qa"]["args"]
+    n = args["length"]
+    settings = (data, tok, args["split"], n, None, args["seed"])
+    intact = questions(*settings, replace=False)
+    control = questions(*settings, replace=True)
+    yes = _labels(tok, ["Yes"])[0]
+    labels = {}
+    for a, b in zip(intact, control, strict=True):
+        if (
+            a.unit != b.unit
+            or a.targets != b.targets
+            or a.suffixes != b.suffixes
+            or len(a.prefix) != n
+            or len(b.prefix) != n
+            or a.prefix == b.prefix
+            or a.prefix[-512:] != b.prefix[-512:]
+        ):
+            raise ValueError("unpaired reading intervention")
+        labels[a.unit] = int(a.targets[0] == yes)
+    if list(labels) != paper_protocol()["questions"]:
+        raise ValueError("unexpected question selection")
+    return {"questions": len(labels), "yes": sum(labels.values())}
 
 
 def lexical(data, tok):
@@ -116,20 +153,24 @@ def lexical(data, tok):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
-    data = parser.parse_args().data
+    parser.add_argument("--papers", action="store_true")
+    args = parser.parse_args()
+    data = args.data
     tok = AutoTokenizer.from_pretrained(data / BOLT, local_files_only=True)
     trie = Trie(data / RWKV / "tokenizer.json")
     print(
         json.dumps(
             {
-                "rwkv": usage(data, trie.encode, 0, "rwkv"),
+                "rwkv": usage(data, trie.encode, 0, "rwkv", args.papers),
                 "bolt": usage(
                     data,
                     lambda text: tok.encode(text, add_special_tokens=False),
                     tok.bos_token_id,
                     "bolt",
+                    args.papers,
                 ),
                 "squad": lexical(data, tok),
+                **({"paired_qa": paired_questions(data, tok)} if args.papers else {}),
             },
             indent=2,
         )

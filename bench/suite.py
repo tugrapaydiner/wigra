@@ -149,6 +149,81 @@ def allocation_protocol():
     }
 
 
+def paper_protocol():
+    """Domain transfer with matched moving controls, independent of prior tests."""
+    # Structural filters apply before model evaluation.
+    # fmt: off
+    short = {
+        22, 42, 46, 112, 171, 214, 237, 240, 299, 303, 311, 316,
+        341, 350, 370, 381, 390, 392, 402,
+    }
+    questions = [
+        17, 23, 30, 39, 53, 65, 69, 73, 83, 84, 87, 91,
+        113, 122, 124, 126, 133, 142, 146, 154, 162, 183, 184, 199,
+        202, 203, 205, 206, 216, 234, 257, 260, 263, 264, 267, 286,
+        295, 298, 301, 302, 307, 310, 312, 314, 336, 339, 340, 349,
+        375, 376, 379, 382, 385, 386, 395, 398, 399, 411,
+    ]
+    # fmt: on
+    return {
+        "articles": sorted(set(range(416)) - short),
+        "questions": questions,
+        "alpha": 0.01,
+        "replicates": 300000,
+        "language_seed": 139169,
+        "reading_seed": 378661,
+        "ppl_margin": 0.005,
+        "kl_margin": 0.05,
+        "reading": {
+            "dense_support": [["support", "dense"], ["replacement", "dense"]],
+            "guarded_support": [["support", "guarded"], ["replacement", "guarded"]],
+            **{
+                method: [["support", "guarded"], ["support", method]]
+                for method in ("guardrate", "kivi32", "kivi64")
+            },
+        },
+    }
+
+
+def paper_suites(base):
+    recurrent = base["rwkv_pg"]["args"]
+    bolt = base["bolt_pg"]["args"]
+    result = {}
+    for key, engine, methods in (
+        ("rwkv", "native", ["dense", "causal16", "adaptive16"]),
+        ("causal", "numpy", ["causal16"]),
+        ("adaptive", "numpy", ["adaptive16"]),
+    ):
+        result["paper_" + key] = {
+            "runner": "recurrent",
+            "args": {
+                **recurrent,
+                "split": "papers",
+                "engine": engine,
+                "methods": methods,
+            },
+        }
+    result["paper_bolt"] = {
+        "runner": "bolt_eval",
+        "args": {
+            **bolt,
+            "tasks": ["paper"],
+            "methods": ["guarded", "guardrate", "kivi64", "numpyguard", "numpyrate"],
+        },
+    }
+    result["paper_qa"] = {
+        "runner": "bolt_eval",
+        "args": {
+            **bolt,
+            "tasks": ["support", "replacement"],
+            "seed": 345221,
+            "length": 2048,
+            "methods": ["guarded", "guardrate", "kivi32", "kivi64"],
+        },
+    }
+    return result
+
+
 def catalog():
     """Add the follow-up and supplementary comparisons to the frozen program."""
     experiments = protocol()["suites"]
@@ -310,6 +385,7 @@ def catalog():
             "methods": ["dense", "guarded", "kivi32"],
         },
     }
+    experiments.update(paper_suites(experiments))
     return experiments
 
 

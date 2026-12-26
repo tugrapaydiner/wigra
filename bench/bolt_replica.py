@@ -1,4 +1,4 @@
-"""Independent FP64 implementation of the two Bolt allocation policies.
+"""Independent FP64 implementation of the Bolt direction policies.
 
 This numerical reference shares the calibration tables and random sign seed
 but uses a dense Sylvester matrix, a heap, direct softmax Jacobian norms,
@@ -125,7 +125,7 @@ class Packet:
 
 
 class Memory:
-    def __init__(self, pairs, queries, calibration, budget, guarded):
+    def __init__(self, pairs, queries, calibration, budget, guarded, prior_only=False):
         self.n = n = next(iter(pairs.values())).shape[1]
         self.exact = {i: kv[:, :4].clone() for i, kv in pairs.items()}
         sinks = sum(kv.nbytes for kv in self.exact.values())
@@ -134,17 +134,19 @@ class Memory:
         weights = []
         for i, kv in pairs.items():
             pair = kv.double().numpy()
-            q = queries[i].double().numpy()
-            live = sensitivities(
-                pair, q, calibration[i, 0]["synthesis"].double().numpy()
-            )
+            if not prior_only:
+                q = queries[i].double().numpy()
+                live = sensitivities(
+                    pair, q, calibration[i, 0]["synthesis"].double().numpy()
+                )
             for j, x in enumerate(pair):
                 cfg = calibration[i, j]
                 center = x[4:].mean(axis=0).astype(np.float16)
                 z = (x - center) @ cfg["analysis"].double().numpy()
                 z[:4] = 0
                 prior = cfg["impact"]
-                weight = (z**2).sum(0) * (0.75 * prior + 16 / len(q) * live[j])
+                price = prior if prior_only else 0.75 * prior + 16 / len(q) * live[j]
+                weight = (z**2).sum(0) * price
                 if guarded:
                     weight *= cfg["response"] / prior
                 weights.append(weight)

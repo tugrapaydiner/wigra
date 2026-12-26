@@ -20,7 +20,7 @@ from . import tasks
 from .assets import BOLT
 from .costs import bolt_products
 
-ALTERNATE = {"numpyguard", "numpyquota"}
+ALTERNATE = {"numpyguard", "numpyrate", "numpyquota"}
 
 BASIS = {
     "shapeguard": {"reserve": 0.9, "downstream": True, "shaping": 0.25},
@@ -60,7 +60,7 @@ def parameters(args, budget):
         if set(args.methods) & (BASIS.keys() | ALTERNATE)
         else None
     )
-    if "numpyguard" in args.methods or any(
+    if {"numpyguard", "numpyrate"}.intersection(args.methods) or any(
         BASIS.get(name, {}).get("downstream") for name in args.methods
     ):
         for key, value in torch.load(
@@ -83,7 +83,14 @@ def compress_method(name, dense, q, budget, transform=None, svd=None):
         return Prefix(
             dense.length,
             dense.local,
-            Memory(dense.global_kv.pairs, q, transform, budget, name == "numpyguard"),
+            Memory(
+                dense.global_kv.pairs,
+                q,
+                transform,
+                budget,
+                guarded=name != "numpyquota",
+                prior_only=name == "numpyrate",
+            ),
         )
     if name == "cobra":
         return Prefix(dense.length, dense.local, svd.encode(dense.global_kv.pairs))
@@ -160,6 +167,12 @@ def measure(model, sample, prompt):
 
 
 def samples(data, tok, task, split, n, count, seed, tail):
+    if task in ("paper", "support", "replacement"):
+        from .papers import language, questions
+
+        if task == "paper":
+            return language(data, tok, split, n, count, tail)
+        return questions(data, tok, split, n, count, seed, task == "replacement")
     if task == "pg":
         if split != "test":
             raise ValueError("PG-19 is reserved for replication")
@@ -305,7 +318,16 @@ if __name__ == "__main__":
     p.add_argument(
         "--tasks",
         nargs="+",
-        choices=["wiki", "records", "overwrite", "squad", "pg"],
+        choices=[
+            "wiki",
+            "records",
+            "overwrite",
+            "squad",
+            "pg",
+            "paper",
+            "support",
+            "replacement",
+        ],
         required=True,
     )
     p.add_argument(

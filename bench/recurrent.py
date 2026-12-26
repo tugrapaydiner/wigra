@@ -219,7 +219,17 @@ def evaluate(args):
         raise ValueError("duplicate method")
     stats, quotas = calibration(args.data, args.methods, args.compact)
     model = RWKV7(args.data / "RWKV7-G1n-1.5B-20261212", factory("dense", 0, None))
-    if args.split == "pg":
+    if args.split in ("papers", "papers-validation"):
+        from .papers import passages
+
+        docs = passages(
+            args.data,
+            model.tokenizer.encode,
+            args.length + 1,
+            count=args.count,
+            split="test" if args.split == "papers" else "validation",
+        )
+    elif args.split == "pg":
         docs = books(
             args.data, model.tokenizer.encode, args.length + 1, count=args.count
         )
@@ -304,7 +314,9 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--methods", nargs="+", required=True)
     p.add_argument(
-        "--split", choices=["train", "validation", "test", "pg"], default="validation"
+        "--split",
+        choices=["train", "validation", "test", "pg", "papers", "papers-validation"],
+        default="validation",
     )
     p.add_argument("--engine", choices=["native", "numpy"], default="native")
     p.add_argument("--compact", action="store_true")

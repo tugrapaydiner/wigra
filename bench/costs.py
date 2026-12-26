@@ -140,7 +140,7 @@ def bolt_products(method, length, observed, batch, steps, transformed, direct):
         encode = 4 * probes * n * d
     elif method in ("wigra", "fixed", "mixed", "mass", "energy"):
         encode = 6 * probes * n * d
-    elif method in ("page", "numpyguard", "numpyquota"):
+    elif method in ("page", "numpyguard", "numpyquota", "numpyrate"):
         # SVD and explicit Sylvester matrix products are quality references.
         return None, None
     common = 2 * heads * batch * steps * d

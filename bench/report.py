@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .domain import paper_effects, reading_effects
 from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, median_band, paired_time, service
 from .suite import (
@@ -676,6 +677,10 @@ def analyze(directory, names):
             ["causal16", "branch16", "branch24"],
         )
     extra = {}
+    if {"paper_rwkv", "paper_causal", "paper_adaptive", "paper_bolt"} <= tables.keys():
+        extra["paper_language"] = paper_effects(tables)
+    if "paper_qa" in tables:
+        extra["paper_qa"] = reading_effects(tables["paper_qa"])
     retained = retention(tables, specs)
     if retained:
         extra["retained_bytes"] = retained

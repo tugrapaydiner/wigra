@@ -803,12 +803,88 @@ python -m bench.suite "$DATA" "$OUT" bolt_overwrite
 python -m bench.report "$OUT" overwrite.json bolt_recall bolt_overwrite
 ```
 
+### Transfer to scientific papers
+
+Does the live forecast help when both policies already move capacity?
+The [transfer study](bench/domain.py) asks this on
+[QASPER](https://huggingface.co/datasets/allenai/qasper)
+([Dasigi et al., 2021](https://aclanthology.org/2021.naacl-main.365/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+It follows the WikiText comparisons and uses the original fitted arrays.
+The two families below have separate error budgets and leave the primary
+decision unchanged. Both are conditional on the choice of these follow-up
+questions.
+
+**Language modeling.** Use all test papers with at least 8,192 Unicode
+characters of body text after stripping paragraphs, dropping empty ones
+and joining with double newlines. Both models take the start of the same
+397 papers. RWKV scores 512 predictions from an empty state. Bolt encodes
+1,024 tokens and scores 64 continuations as on PG-19. Dense runs supply
+references. The caps remain 2,304 bytes per recurrent head on average
+and 3.125 bits per global KV scalar.
+
+Use the [native and array implementations](bench/suite.py) to compare
+`causal16` with `adaptive16` and `guarded` with `guardrate`. The NumPy
+implementations share frozen calibration, tokenization and model
+projections. They reimplement allocation and compression. They have no
+compute certificate. Test the following seven paired contrasts together.
+
+| Contrast | Number | Positive direction |
+| --- | ---: | --- |
+| RWKV, each implementation | 2 | Control NLL minus WIGRA NLL exceeds $-\log(0.995)$ |
+| Bolt, each implementation | 2 | 0.95 times control KL exceeds WIGRA KL |
+| Bolt, native KIVI-64 | 1 | WIGRA NLL exceeds KIVI-64 NLL |
+| Native minus NumPy effect, each model | 2 | The unscaled control loss minus WIGRA loss is larger with native code |
+
+Use NLL for the RWKV interaction and KL for the Bolt interaction. An
+interval spanning zero for an interaction cannot establish equivalence.
+
+**Reading intervention.** The [derived binary task](bench/papers.py)
+uses the first eligible question per paper, independent of the language
+length filter. Require at least two annotators, unanimous Yes or No,
+and nonempty evidence from each annotator matching body paragraphs
+exactly after stripping. Use the union of cited paragraphs in paper order
+once each. Allow up to 768 evidence tokens and 96 question tokens. Require
+enough remaining text from the same paper to fill a 2,048-token prompt,
+even when the evidence is absent.
+
+Use the start of the remaining text as common background. Pick a uniform
+token boundary that leaves at least 512 trailing background tokens. Insert
+the evidence there, or replace it with the same number of tokens from
+immediately after the common background. Keep the delimiters, position,
+question and gold label fixed. The cache is encoded before the question.
+Score the next token among Yes and No. Replacement can retain other clues
+and need not be coherent at the cuts. This is a test of sensitivity to
+annotated evidence, outside the official QASPER task.
+
+In the second family, use paired changes in accuracy and binary NLL for
+five comparisons. Measure support versus replacement for dense Bolt and
+`guarded`. With support present, compare `guarded` with `guardrate`,
+`kivi32` and `kivi64`. Orient all ten differences toward improvement
+and use zero as the threshold. Report the constant-answer baseline.
+
+**Uncertainty.** Use one unit per paper and the same interval envelope
+as in the primary analysis, including the bounded interval for accuracy.
+Target 99% simultaneous coverage within each family, using 0.01/14 or
+0.01/20 per tail respectively. Use 300,000 paired bootstrap resamples in
+increasing paper index order, with seeds 139169 and 378661 respectively.
+Report above or below the threshold only if the entire interval is on
+that side. Otherwise leave the direction unresolved. The unbounded loss
+intervals use large-sample approximations.
+
+```sh
+python -m bench.assets "$DATA" papers
+python -m bench.passages "$DATA" --papers
+python -m bench.suite "$DATA" "$OUT" paper_rwkv paper_causal paper_adaptive paper_bolt paper_qa
+python -m bench.report "$OUT" transfer.json paper_rwkv paper_causal paper_adaptive paper_bolt paper_qa
+```
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original
 protocol. Use `--all` to include the follow-up and all supplementary runs.
 Use a fresh output directory. This example assumes that both checkpoints,
-all three datasets and the original fitted arrays are ready from the
+all four datasets and the original fitted arrays are ready from the
 reproduction commands above. The first two commands add the supplementary
 fits. Skip any fit that is already complete.
 

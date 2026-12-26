@@ -16,6 +16,7 @@ from .suite import (
     allocation_protocol,
     catalog,
     load_protocol,
+    paper_protocol,
     pivot_protocol,
     routing_protocol,
     shape_protocol,
@@ -71,6 +72,7 @@ def records(directory):
         "cache": shape_protocol(),
         "allocation": allocation_protocol(),
         "load_replication": load_protocol(),
+        "papers": paper_protocol(),
         "routing": routing_protocol(),
     }
     return {

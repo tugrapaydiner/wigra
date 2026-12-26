@@ -39,6 +39,15 @@ ASSETS = {
             "model-00003-of-00003.safetensors": "6343bcd52c459df109c61be767a90beb2ce42d76ed8e3e822cd709b7e27d28e0",
         },
     ),
+    "papers": (
+        "datasets/allenai/qasper",
+        "06806e4608976fc2fac0a090ac425d5b2b29caf4",
+        "papers",
+        {
+            "test.parquet": "206d05a86672dc330a47de4ff95eb0042d5ce0c74a84885bc3d15c36ae67b86e",
+            "validation.parquet": "089781b91c337d348dd9e8b57cc8adc100ed2d9cab84a6127402bcccf1559222",
+        },
+    ),
     "pg": (
         "datasets/emozilla/pg19-test",
         "c5e39bf32e33f9111323aa68d7d9000d22722035",
@@ -89,6 +98,8 @@ def prepare(root, component, verify_only):
                 source = "wikitext-2-raw-v1/" + file.replace(
                     ".parquet", "-00000-of-00001.parquet"
                 )
+            if component == "papers":
+                source = f"qasper/{target.stem}/0000.parquet"
             if component == "pg":
                 source = "data/test-00000-of-00001-29a571947c0b5ccc.parquet"
             if component == "squad":
