@@ -180,3 +180,63 @@ after rounding. For an INT4 coefficient row $x$ with integer codes $z$ we
 fit the scale $x^\top z / (z^\top z)$ for nonzero $z$. This is the
 least-squares amplitude for those codes and cannot increase the row norm.
 It does not guarantee mutual orthogonality of the rounded basis.
+
+## A calibrated core and a transferable complement
+
+Let $[E,F]$ be a fixed orthogonal value frame with $c$ columns in $E$.
+For $M=AS+kv^\top$, the two blocks are
+$ME=A(SE)+k(E^\top v)^\top$ and $MF=A(SF)+k(F^\top v)^\top$.
+Consequently a dense coefficient matrix $SE$ evolves independently of
+the residual $SF$ on the same input trajectory. Storing a compact factorization
+of $SF$ in $d_v-c$ coordinates prevents rounding in the residual basis from
+leaking into the core in exact frame arithmetic. The current output is the
+sum of both readouts mapped back through $E$ and $F$.
+
+Right orthogonality splits $L_C$ into the sum of the two block losses.
+Fix the core representation and condition on its rounding. Propositions 1
+and 2 then apply to the complement alone. They give bounds conditional on
+this particular core choice. A competing representation can spend the core
+bytes differently.
+
+The stream uses
+
+$$
+Hc P_b(d_k) + R[P_b(d_k)+P_b(d_v-c)] + 4H
+$$
+
+bytes with an adaptive complement. A core-only variant omits the pool and
+counts. The native implementation charges the full FP32 frame to static
+configuration and two dense frame transforms per head to computation.
+These cost $O(Hd_v^2)$ in addition to the pool update. Pooling read covariances
+across three layers follows the [shared basis method](https://arxiv.org/abs/2612.02307).
+A second variant fits each layer separately. The uncentered covariance
+uses readouts before normalization, gating and projection.
+
+## Controlled alternatives
+
+* The one-write adaptation of [FastRebase](https://arxiv.org/abs/2612.28739)
+  solves $(B^\top B+\lambda I)s=B^\top z$ with
+  $\lambda=10^{-4}\max(1,\lVert B\rVert_F^2/r)$ for incumbent block $B$
+  and innovation $z$. A Householder map sends the excluded direction
+  $[-s^\top,1]^\top$ to the last axis. The retained span is exactly the
+  graph of $s^\top$. Basis-dependent rounding can differ from a QR
+  implementation. This control uses fixed rank profiles and a unit rebase
+  interval.
+* [PACE](https://arxiv.org/abs/2610.29545) motivates a channel-aligned
+  rounding control. Each group of $g$ key coordinates has one FP16 scale.
+  For a flush interval $p$, the affine adaptation stores $p-1$ pending
+  writes, each with four key-width vectors and one value vector in FP16.
+  Its per-head bytes are $d_k d_v (b/8+2/g) + 2(p-1)(4d_k+d_v)$,
+  plus one shared four-byte counter for $p>1$. It replays the buffer to
+  read, with $(p+1)/2$ transitions per token averaged over a full interval.
+* The [diagonal interference-aware rule](https://arxiv.org/abs/2611.34985)
+  uses $u=(k/D)/(k^\top(k/D))$ as its write direction, with coordinatewise
+  division and $D$ initialized to ones. It adds $k^2$ to $D$ after the
+  write. It pays for the FP32 diagonal.
+* The bounded attention controls read before eviction. FIFO, fixed initial
+  sinks, cumulative mass with recent protection and last-attention eviction
+  use per-head capacities. A keyed variant replaces byte-identical keys.
+  A pooled variant replaces those keys and compares decayed attention mass
+  across heads. These controls use explicit packed pairs, counts and any
+  persistent scores. They are adaptations to an associative stream, where
+  the current write can be absent.

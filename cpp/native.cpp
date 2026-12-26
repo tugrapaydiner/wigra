@@ -1,6 +1,9 @@
+#include "cache.h"
 #include "dense.h"
 #include "packed.h"
+#include "periodic.h"
 #include "rank.h"
+#include "subspace.h"
 #include <climits>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -95,5 +98,20 @@ PYBIND11_MODULE(_native, m) {
   dense.def(py::init<int, int, int, int, int, const std::string &>(), "heads"_a,
             "key_dim"_a, "value_dim"_a, "width"_a, "bits"_a, "policy"_a);
   common(dense);
+  auto sub = py::class_<SubspaceMemory>(m, "SubspaceMemory");
+  sub.def(py::init<int, int, int, int, int, std::vector<float>,
+                   const RankMemory *>(),
+          "heads"_a, "key_dim"_a, "value_dim"_a, "rank"_a, "bits"_a, "basis"_a,
+          "residual"_a);
+  common(sub);
+  auto periodic = py::class_<PeriodicMemory>(m, "PeriodicMemory");
+  periodic.def(py::init<int, int, int, int, int, int>(), "heads"_a, "key_dim"_a,
+               "value_dim"_a, "bits"_a, "group"_a, "period"_a);
+  common(periodic);
+  auto cache = py::class_<CacheMemory>(m, "CacheMemory");
+  cache.def(py::init<int, int, int, int, int, const std::string &, float>(),
+            "heads"_a, "key_dim"_a, "value_dim"_a, "entries"_a, "bits"_a,
+            "policy"_a, "temperature"_a);
+  common(cache);
 }
 } // namespace wigra

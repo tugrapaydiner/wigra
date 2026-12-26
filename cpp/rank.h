@@ -9,6 +9,8 @@
 extern "C" void ssyev_(const char *, const char *, const int *, float *,
                        const int *, float *, float *, const int *, int *);
 
+extern "C" void sposv_(const char *, const int *, const int *, float *,
+                       const int *, float *, const int *, int *);
 namespace wigra {
 
 struct Offer {
@@ -30,7 +32,7 @@ class RankMemory {
   int h, d, e, capacity, lower, upper;
   Codec key, value;
   int stride;
-  bool fixed, spectral, rotate, novelty;
+  bool fixed, spectral, rebase, rotate, novelty;
   float relative, anchor, friction;
   std::vector<uint8_t> storage, staged;
   std::vector<int> counts;
@@ -59,17 +61,40 @@ class RankMemory {
     return total;
   }
 
-  // Reduce a fixed-rank head by its least singular direction. The
-  // Householder transform moves that direction to the final column.
-  void truncate_spectral(int head, int start, int n) {
+  // Compute the excluded direction of a fixed-rank update. The
+  // Householder transform moves it to the final column.
+  void truncate_subspace(int head, int start, int n) {
     for (int j = 0; j < n; ++j)
       for (int i = 0; i <= j; ++i)
         gram[i + j * n] = weighted(head, x(start + i), x(start + j));
     int info = 0, length = static_cast<int>(work.size());
-    ssyev_("V", "U", &n, gram.data(), &n, eigen.data(), work.data(), &length,
-           &info);
-    if (info != 0)
-      throw std::runtime_error("LAPACK eigensolve failed");
+    if (rebase) {
+      // Single-write FastRebase (arXiv:2612.28739, eqs. 27-28).
+      // The orthogonal complement of the graph [I; S] is [-S^T; 1].
+      // Reflecting about it spans the same subspace as a QR of the graph.
+      int r = n - 1, one = 1;
+      if (!r)
+        return;
+      float sum = 0;
+      for (int j = 0; j < r; ++j)
+        sum += gram[j * (n + 1)];
+      float ridge = 1.e-4f * std::max(1.f, sum / r);
+      for (int j = 0; j < r; ++j)
+        gram[j * (n + 1)] += ridge;
+      auto cross = gram.data() + r * n;
+      sposv_("U", &r, &one, gram.data(), &n, cross, &n, &info);
+      if (info != 0)
+        throw std::runtime_error("regularized subspace solve failed");
+      float inv = 1 / std::sqrt(1 + dot(cross, cross, r));
+      for (int j = 0; j < r; ++j)
+        gram[j] = -inv * cross[j];
+      gram[r] = inv;
+    } else {
+      ssyev_("V", "U", &n, gram.data(), &n, eigen.data(), work.data(), &length,
+             &info);
+      if (info != 0)
+        throw std::runtime_error("LAPACK eigensolve failed");
+    }
     gram[n - 1] += std::copysign(1.f, gram[n - 1]);
     const float scale = -2.f / dot(gram.data(), gram.data(), n);
     for (int side = 0; side < 2; ++side) {
@@ -86,7 +111,7 @@ class RankMemory {
     int n = p.n, base = 0;
     if (spectral) {
       if (n > quotas[head]) {
-        truncate_spectral(head, base, n);
+        truncate_subspace(head, base, n);
         p.first = weighted(head, x(n - 1), x(n - 1));
         p.drops = 1;
       }
@@ -313,8 +338,9 @@ public:
              std::vector<float> diagonal, float strength, float hold)
       : h(heads), d(dim), e(vdim), capacity(ranks), lower(floor), upper(cap),
         key(dim, bits), value(vdim, bits), stride(key.stride + value.stride),
-        fixed(policy == "fixed" || policy == "spectral"),
-        spectral(policy == "spectral"), rotate(policy != "no_rotation"),
+        fixed(policy == "fixed" || policy == "spectral" || policy == "rebase"),
+        spectral(policy == "spectral" || policy == "rebase"),
+        rebase(policy == "rebase"), rotate(policy != "no_rotation"),
         novelty(policy == "write_energy"), relative(power), anchor(strength),
         friction(hold), priority(std::move(weights)),
         metric(std::move(diagonal)), quotas(std::move(limits)) {
@@ -361,11 +387,14 @@ public:
     if (spectral) {
       int n = *std::max_element(quotas.begin(), quotas.end()) + 1;
       gram.resize(n * n);
-      eigen.resize(n);
-      work.resize(34 * n);
+      if (!rebase) {
+        eigen.resize(n);
+        work.resize(34 * n);
+      }
     }
   }
 
+  void reserve_offers() { offers.reserve(2 * h); }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }

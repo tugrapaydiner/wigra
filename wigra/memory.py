@@ -30,7 +30,7 @@ def memory(
     """Build a streaming recurrence from a persistent state budget in bytes.
 
     WIGRA and write_energy allocate dynamically. Fixed and spectral use
-    equal quotas unless supplied. no_rotation restricts planes to their axes.
+    equal quotas unless supplied. Rebase recycles a fixed-quota subspace. no_rotation restricts planes to their axes.
     The relative exponent scales scores by inverse post-write state energy
     raised to this power. Static weights can encode per-head sensitivity.
 
@@ -89,3 +89,71 @@ def matrix(heads, key_dim, value_dim, *, budget, bits=32, policy="gated"):
         if heads * nbytes <= budget:
             return MatrixMemory(heads, key_dim, value_dim, width, bits, policy)
     raise ValueError("budget cannot hold one key coordinate")
+
+
+def subspace(basis, key_dim, core, *, budget, bits=8, residual=True, **kwargs):
+    """Retain calibrated value directions and allocate rank in their complement.
+
+    Each input basis has shape [heads, value_dim, value_dim], with
+    orthonormal rows in decreasing calibration importance. Only the core
+    coefficient matrix is carried for the first core directions.
+    """
+    import numpy as np
+
+    from ._native import SubspaceMemory
+
+    frame = np.asarray(basis, dtype=np.float32)
+    if frame.ndim != 3 or frame.shape[1] != frame.shape[2]:
+        raise ValueError("invalid frame shape")
+    h, e, _ = frame.shape
+    if not 1 <= core <= e or (residual and core == e):
+        raise ValueError("invalid core rank")
+    if not np.allclose(frame @ frame.transpose(0, 2, 1), np.eye(e), atol=1e-5):
+        raise ValueError("expected orthonormal value directions")
+    available = budget - h * core * row_bytes(key_dim, bits)
+    if available < 0:
+        raise ValueError("insufficient memory for core")
+    cell = None
+    if residual:
+        cell = memory(h, key_dim, e - core, budget=available, bits=bits, **kwargs)
+    state = SubspaceMemory(h, key_dim, e, core, bits, frame.ravel().tolist(), cell)
+    if state.state_bytes > budget:
+        raise ValueError("allocated state exceeds budget")
+    return state
+
+
+def periodic(heads, key_dim, value_dim, *, budget, bits=4, group=32, period=1):
+    """Channel-aligned rounding with a periodic flush and a charged FP16 buffer."""
+    from ._native import PeriodicMemory
+
+    state = PeriodicMemory(heads, key_dim, value_dim, bits, group, period)
+    if state.state_bytes > budget:
+        raise ValueError("periodic matrix and write buffer exceed budget")
+    return state
+
+
+def associative(
+    heads, key_dim, value_dim, *, budget, policy="fifo", bits=4, temperature=24
+):
+    """Bounded attention over writes. Positive beta appends, zero beta only reads.
+
+    The query is unit norm. A current write participates before eviction.
+    The map and pool policies replace exact packed key matches. Pool shares slots and
+    decayed heavy-hitter scores across all heads.
+    """
+    from ._native import CacheMemory
+
+    if min(heads, key_dim, value_dim) < 1 or bits not in (1, 2, 4, 8, 16, 32):
+        raise ValueError("invalid cache dimensions or precision")
+
+    def stride(n):
+        return row_bytes(n, bits) if bits >= 4 else (n * bits + 7) // 8 + 4
+
+    unit = (
+        stride(key_dim) + stride(value_dim) + (4 if policy in ("pool", "heavy") else 0)
+    )
+    capacity = (budget // heads - 4) // unit
+    state = CacheMemory(heads, key_dim, value_dim, capacity, bits, policy, temperature)
+    if state.state_bytes > budget:
+        raise ValueError("allocated cache exceeds budget")
+    return state

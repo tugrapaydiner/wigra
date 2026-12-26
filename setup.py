@@ -18,7 +18,15 @@ setup(
         Pybind11Extension(
             "wigra._native",
             ["cpp/native.cpp"],
-            depends=["cpp/codec.h", "cpp/rank.h", "cpp/dense.h", "cpp/packed.h"],
+            depends=[
+                "cpp/codec.h",
+                "cpp/rank.h",
+                "cpp/dense.h",
+                "cpp/packed.h",
+                "cpp/subspace.h",
+                "cpp/periodic.h",
+                "cpp/cache.h",
+            ],
             cxx_std=20,
             extra_compile_args=args,
             extra_link_args=link,

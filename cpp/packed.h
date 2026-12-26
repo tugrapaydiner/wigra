@@ -35,17 +35,18 @@ void unpack_codes(const uint8_t *src, uint8_t *dst, size_t size) {
 }
 
 inline Matrix<uint8_t> bitstream(Matrix<uint8_t> x, int bits, bool decode) {
-  if (x.ndim() != 2 || bits < 1 || bits > 4 ||
+  if (x.ndim() != 2 || bits < 1 || bits > 6 ||
       x.shape(1) % (decode ? bits : 8) != 0)
     throw py::value_error(
-        "expected 1-4 bits per coordinate and groups of eight coordinates");
+        "expected 1-6 bits per coordinate and groups of eight coordinates");
   auto n = x.shape(0);
   auto width = x.shape(1) / (decode ? bits : 8) * (decode ? 8 : bits);
   Matrix<uint8_t> y({n, width});
-  constexpr auto pack =
-      std::array{pack_codes<1>, pack_codes<2>, pack_codes<3>, pack_codes<4>};
-  constexpr auto unpack = std::array{unpack_codes<1>, unpack_codes<2>,
-                                     unpack_codes<3>, unpack_codes<4>};
+  constexpr auto pack = std::array{pack_codes<1>, pack_codes<2>, pack_codes<3>,
+                                   pack_codes<4>, pack_codes<5>, pack_codes<6>};
+  constexpr auto unpack =
+      std::array{unpack_codes<1>, unpack_codes<2>, unpack_codes<3>,
+                 unpack_codes<4>, unpack_codes<5>, unpack_codes<6>};
   if (!decode) {
     uint8_t peak = 0;
     for (py::ssize_t i = 0; i < x.size(); ++i)
