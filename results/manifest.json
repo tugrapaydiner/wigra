@@ -1,37 +1,7 @@
 {
-  "scope": "primary_quality",
+  "scope": "primary_and_replay",
   "protocol": "ea422ce99a1c25184d22664cdd80dbe922a6709dcd88332a0ef0a0e6256846df",
   "plan": "36706fde53e74249f094b8b95de55dd8dd40fe838fe30bd874cf467117239aaa",
-  "evidence": {
-    "stream_primary.csv": "93a559c0bb1f8b8a7037dcb848739e9f7bf6de623a025f20f32586ec83de5c1a",
-    "rwkv_primary.csv": "0168087f0f4a176a0bbab4eebea6a3f4d04fa972ed3061febb6a23304e703a14",
-    "rwkv_ledger.csv": "c1d68aab177f6b6ed718330c861baf734a645c706e9a7aeb28ba142a2b61152a",
-    "bolt_primary.csv": "da487dfc82403190abb5b7800759b8d0491560962ae1e43a2f0c250d9ec65d21",
-    "bolt_recall.csv": "93d95106b3e9da25696d00ba9388aaef99d35dc0676e29c51e96245801e478f1",
-    "summary.json": "45ad8b812d057288021e0014822d0566c2ccd6c20ddacdb3686877d7475a3ff8"
-  },
-  "sources": {
-    "primary_implementation": "f42b8eb294dd490e08641d7ebf18ee9525d78e08fa650bb4c80f2ea8f9fd78f6",
-    "primary_design": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
-    "stream_admission": "cd1cbe334e6ab41c9a21ccd1071e2158c45430dafdd820140f832938f03af048",
-    "rotation_design": "b807261b1c0979a53b1ba6383abfdedf107a695e6591d51bf9d881aabb8c9470",
-    "cache_followup_design": "3f9e0b7bbab8f92b5b7c85b0941781c4c05005b15eb2b88d0c020ca4c32b92c5",
-    "support_comparison": "1587b54bf84848f8df5151ec8d1c7da4f49102582f95890f1d45f9e202decaa0",
-    "routing_design": "8c8d5d53fa73fc6bedc7a3aebc1fa2dc54b2612c2ec951fb12f2867a7dfdad3b",
-    "routing_replication": "dcaac30a572bcbecfe81ddf6cae0fae98074a6c057e273e6bb1ed73f7c37e78f",
-    "allocation_design": "b3373991139bbbeab17b2da19ff99855c5d09221edc424532018a0a682838c85",
-    "paper_design": "737b941d54c9608dee438749eb47af445bf08cb43ef8b2d7d3aeb54d310131c3",
-    "overwrite_intervention": "7cf19ae442157ab6792acc7b06a362b1caa53a0ef7c1ccc1c8a09fe5f0bc1942",
-    "price_stability": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916",
-    "reproduction": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916"
-  },
-  "measurement_revisions": {
-    "stream_primary": "ea1ed4f8c52e18fb8a7aee626943116b8acfe21ff9e9750092eb4db6f5efbab2",
-    "rwkv_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
-    "rwkv_ledger": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
-    "bolt_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
-    "bolt_recall": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e"
-  },
   "inputs": {
     "bolt": {
       "repository": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16",
@@ -57,6 +27,45 @@
       "repository": "datasets/Salesforce/wikitext",
       "revision": "b08601e04326c79dfdd32d625aee71d232d685c3"
     }
+  },
+  "evidence": {
+    "stream_primary.csv": "93a559c0bb1f8b8a7037dcb848739e9f7bf6de623a025f20f32586ec83de5c1a",
+    "rwkv_primary.csv": "0168087f0f4a176a0bbab4eebea6a3f4d04fa972ed3061febb6a23304e703a14",
+    "rwkv_ledger.csv": "c1d68aab177f6b6ed718330c861baf734a645c706e9a7aeb28ba142a2b61152a",
+    "bolt_primary.csv": "da487dfc82403190abb5b7800759b8d0491560962ae1e43a2f0c250d9ec65d21",
+    "bolt_recall.csv": "93d95106b3e9da25696d00ba9388aaef99d35dc0676e29c51e96245801e478f1",
+    "forecast.csv": "cecfc269a618d29328594efae316356f71e5f1463841e82b47fec56d6e487b73",
+    "replay.csv": "146487957bbc43c6a2e09affffc2f1c4a35cd21caac19819414b8a9495f0e108",
+    "pricing.csv": "7c4c3e5782bc71aaecc473fdb7607418121b31e607088cd31c9fcafff8b7d81c",
+    "stability.csv": "83fe54a72815bbcb337001ca798422972b194629be67d2b8a1fa61694848e6ad",
+    "summary.json": "697c341a0d3f8037f0495811dc45c82b239bd406bea0e3e9a1ec670fe0a5b515"
+  },
+  "sources": {
+    "primary_implementation": "f42b8eb294dd490e08641d7ebf18ee9525d78e08fa650bb4c80f2ea8f9fd78f6",
+    "primary_design": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "stream_admission": "cd1cbe334e6ab41c9a21ccd1071e2158c45430dafdd820140f832938f03af048",
+    "rotation_design": "b807261b1c0979a53b1ba6383abfdedf107a695e6591d51bf9d881aabb8c9470",
+    "cache_followup_design": "3f9e0b7bbab8f92b5b7c85b0941781c4c05005b15eb2b88d0c020ca4c32b92c5",
+    "support_comparison": "1587b54bf84848f8df5151ec8d1c7da4f49102582f95890f1d45f9e202decaa0",
+    "routing_design": "8c8d5d53fa73fc6bedc7a3aebc1fa2dc54b2612c2ec951fb12f2867a7dfdad3b",
+    "routing_replication": "dcaac30a572bcbecfe81ddf6cae0fae98074a6c057e273e6bb1ed73f7c37e78f",
+    "allocation_design": "b3373991139bbbeab17b2da19ff99855c5d09221edc424532018a0a682838c85",
+    "paper_design": "737b941d54c9608dee438749eb47af445bf08cb43ef8b2d7d3aeb54d310131c3",
+    "paper_replication": "98be17910dbbe0e9b34fd8a24f5836a28454153c145dee62dc5e7c4793b5aa64",
+    "overwrite_intervention": "7cf19ae442157ab6792acc7b06a362b1caa53a0ef7c1ccc1c8a09fe5f0bc1942",
+    "price_stability": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916",
+    "reproduction": "fd94adeb69660732abf349030aee55a6cad7134f7a4fc71cf27cf3ab9f5e1515"
+  },
+  "measurement_revisions": {
+    "stream_primary": "ea1ed4f8c52e18fb8a7aee626943116b8acfe21ff9e9750092eb4db6f5efbab2",
+    "rwkv_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "rwkv_ledger": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "bolt_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "bolt_recall": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "forecast": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "replay": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "pricing": "b807261b1c0979a53b1ba6383abfdedf107a695e6591d51bf9d881aabb8c9470",
+    "stability": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916"
   },
   "platform": {
     "system": "Linux x86-64",

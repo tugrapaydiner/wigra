@@ -32,11 +32,35 @@ uses relative percent reduction. KL scores use nats per token. The KL
 effect uses millinats after deducting the 5% target. Coverage for
 unbounded losses is approximate.
 
-The [five tables](results) contain 39,596 held-out observations. The
+### What the forecast changed
+
+The live model predicted [log sensitivity](results/forecast.csv) more
+accurately on 60 of 60 WikiText articles. It changed 3,639 of
+4,860 [replayed choices](results/replay.csv) relative to static pricing.
+With the incoming state fixed, it lowered future read loss on
+36 articles. The average benefit on that loss remains uncertain.
+
+| Reduction in loss (%) | Pooled | Equal weight per article |
+| --- | ---: | ---: |
+| Squared error in log sensitivity | +18.82 [17.85, 19.72] | +18.61 [17.73, 19.50] |
+| Future read loss | +2.76 [−3.73, 9.37] | +1.19 [−1.94, 4.58] |
+
+Layer 19 accounts for 98.27% of the reference read loss.
+The [exploratory intervals](#forecast-accuracy-and-action-quality)
+group writes by article and use a 95% family level across ten estimates.
+
+When each head price can move by 5% independently, 1,069 of
+4,860 packed choices [remain optimal](results/stability.csv) for every
+permitted change. Summing the worst excess cost of keeping each choice
+gives 0.492% of the summed nominal optimum.
+Many choices can change at small cost. This sensitivity calculation gives
+no bound on actual forecast errors.
+
+The [nine tables](results) contain 40,196 observations. The
 [summary](results/summary.json) gives every paired comparison.
 `python -m bench.archive results` checks the [manifest](results/manifest.json)
-and recomputes the statistics. This release covers quality. The separate
-service-time checks are pending.
+and recomputes the statistics. This release covers quality and forecast
+replay. The separate service-time checks are pending.
 
 ## CPU inference
 
