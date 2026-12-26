@@ -1303,11 +1303,70 @@ the best achievable hit count when all eight questions of one kind in
 a paper must use the same path. These bounds use the answers and apply
 to the recorded outputs only.
 
+### Which questions get another pass?
+
+A separate [routing experiment](bench/route_cost.py) uses the remaining
+81 eligible validation papers. They share no paper IDs with the
+128-paper depth experiment or the QASPER test set. Use the same
+lookup construction and the same `guarded` prefix for every method.
+Within each group of eight direct or eight two-hop questions, permute
+the rows with a seed independent of the answers. Select exactly four
+for `cycle` and send the rest through `stock`. This is a batch policy.
+It assumes all questions in a group are available together.
+
+The [selector](wigra/route.py) applies the final norm and the 26-letter
+head after layers 14 and 19. Rank questions by the variance of the
+logit change under the later probability distribution. This is the
+[Fisher approximation](THEORY.md#allocating-a-fixed-number-of-extra-passes)
+to the KL cost of continuing that change. Compare it to unweighted
+logit variance, entropy, the smallest top-two probability gap, the
+reverse Fisher ranking and a uniform draw. Each selector receives both
+probes. All masks are fixed before computing either alternative.
+Compare to ordinary decoding as well. Running `cycle` on all rows
+exceeds the budget and serves as a reference.
+
+* **Compute.** Each selector spends 600 decoder layer calls on the
+  16 answer tokens and mixes 122,880 hidden coordinates. The product
+  bound is 259,484,172,288 including the known suffix, attention,
+  cache reconstruction, final head and 1,277,952 probe products.
+  Prefix encoding adds at most 3,725,000,704 products after common
+  prefill. Timing includes normalization, selection and regrouping.
+* **Space.** The prefix cap and cursor are unchanged. The common
+  readout retains 49,152 bytes for the earlier hidden state. Compact
+  dispatch reorders only the private suffixes in the attention
+  workspace. The largest live gathered tensor payload is 376,832
+  bytes versus 21,516,288 for a full gather of eight rows. Both
+  figures exclude indices, outputs and the underlying model and KV
+  workspace. Check equality of the two Fisher implementations on every
+  batch. Record any hidden-state differences from full-batch fixed paths
+  in `different`, and extra visits in `extended`, in original order.
+* **Decision.** Test a one percentage point improvement in two-hop
+  recall over all six eligible alternatives. Supporting endpoints are
+  a one point improvement in direct recall and a 0.5% reduction in
+  two-hop 26-choice perplexity. Use one 99% family over 18 comparisons,
+  with 250,000 resamples of whole papers and the same interval rules
+  as the primary study. The expected uniform and best hindsight hit
+  counts condition on fixed-path predictions. Only the realized
+  routed scores enter the comparisons.
+
+Use the Bolt transforms, responses and paper data from the depth study.
+The four-thread
+timer uses one separate paper, one warm-up round and 15 randomized
+rounds. It measures the 16 final answers after priming, including
+both probes for each selector. `gather` uses the full-copy Fisher path.
+
+```bash
+mkdir "$DATA/routing"
+python -m bench.route_eval "$DATA" "$DATA/routing/routing.csv"
+python -m bench.route_eval "$DATA" "$DATA/routing/timing.csv" --timing
+python -m bench.route_report "$DATA/routing" --output "$DATA/routing/summary.json"
+```
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
 protocol. Use `--all` for the 68 suites including the book and scientific
-paper follow-ups. The [depth experiment](#depth-experiment) runs separately.
+paper follow-ups. The [depth](#depth-experiment) and [routing](#which-questions-get-another-pass) experiments run separately.
 Use a fresh output directory. This example assumes that both checkpoints,
 all four datasets and the original fitted arrays are ready from the
 reproduction commands above. The first two commands add the supplementary

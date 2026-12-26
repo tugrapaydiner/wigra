@@ -156,6 +156,15 @@ def verify(directory, books, data=None, *, history=False):
             cwd=root,
             check=True,
         )
+        sources = subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", revision, "--", "cpp", "wigra"],
+            cwd=root,
+            text=True,
+        ).splitlines()
+        require(
+            "wigra/rwkv.py" in sources and "cpp/native.cpp" in sources,
+            "missing sources",
+        )
         subprocess.run(
             [
                 "git",
@@ -165,8 +174,7 @@ def verify(directory, books, data=None, *, history=False):
                 revision,
                 "HEAD",
                 "--",
-                "cpp",
-                "wigra",
+                *sources,
                 "bench/carry.py",
                 "bench/corpus.py",
                 "bench/recurrent.py",

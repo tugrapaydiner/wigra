@@ -1970,3 +1970,87 @@ the masks and a sort over papers. These are empirical bounds on selection
 over recorded answers. They have no sampling guarantee. They exclude the
 cost of choosing a path and do not assume regrouping a BF16 batch gives
 identical outputs.
+
+## Allocating a fixed number of extra passes
+
+The [depth selector](wigra/route.py) observes a common prelude before
+choosing a path for each request. At the outputs of layers 14 and 19,
+apply the final normalization, the selected output rows and the model
+softcap. Write the two logit vectors as $z^-$ and $z$. Set $d=z-z^-$,
+$p=\operatorname{softmax}(z)$ and $p_t=\operatorname{softmax}(z+td)$.
+This uses the question and a fixed alphabet, with no target or future
+activations. The forecast asks how sensitive the current prediction
+would be to continuing its latest displacement.
+
+### Local forecast and a finite-step guarantee
+
+For $D(t)=D_{\mathrm{KL}}(p\Vert p_t)$, the log partition identity gives
+
+$$
+D(t)=\log\sum_j p_j e^{td_j}-t\sum_jp_jd_j,
+\quad D(0)=D'(0)=0,
+\quad D''(t)=\operatorname{Var}_{p_t}(d).
+$$
+
+Use the categorical Fisher quadratic $F=D''(0)$. Adding a constant to
+either original logit vector has no effect. The unweighted motion
+control takes variance under the uniform distribution. The entropy and
+margin controls depend only on the later probe.
+
+Let $R=\max_jd_j-\min_jd_j$. For $u\ge 0$, the ratio $p_{u,j}/p_j$
+lies between $e^{-uR}$ and $e^{uR}$. Compare the expected square
+$(d_j-a)^2$ under these two laws, then minimize over the common
+candidate centers $a$. This bounds $D''(u)$ above and below by the
+same factors times $F$. Integrating twice, for $t\ge 0$,
+
+$$
+t^2 F\,\phi(-tR)\le D(t)\le t^2 F\,\phi(tR),
+\qquad \phi(x)=\frac{e^x-1-x}{x^2},\quad \phi(0)=1/2.
+$$
+
+For a group of $n$ independent requests in the sense of execution,
+give exactly $k$ of them one more visit. The $k$ largest $F_i$ maximize
+summed local sensitivity by exchange. If $tR_i\le b$ for every member,
+this set collects at least $\phi(-b)/\phi(b)$ times the maximum
+summed $D_i(t)$ over sets of size $k$. Apply the lower bound on the
+chosen set and the upper bound on the maximizing set. Monotonicity of
+$\phi$ follows from $\phi(x)=\int_0^1 (1-s)e^{sx}ds$.
+Computing the scores and sorting costs $O(nA+n\log n)$ for $A$
+letters after two $O(nAh)$ projections at hidden width $h$.
+
+This statement concerns extrapolated *movement*. The next five physical
+layers need not continue in the old direction. A logit change can be
+harmful even when the movement forecast is exact.
+
+### Limits on converting movement to recall
+
+For fixed short and long predictions let $s_i,l_i$ be their correctness
+indicators. The best allocation with labels visible is the sum of the
+$s_i$ plus the $k$ largest differences $l_i-s_i$, even if some of the
+selected differences are negative. Uniform selection without replacement
+instead adds $(k/n)\sum_i(l_i-s_i)$ in expectation. Both identities
+condition on a fixed table of predictions. Changes caused by batching
+must be checked separately.
+
+No selector observing only the common prelude can be guaranteed to beat
+uniform selection for arbitrary target laws. Fix inputs where the two
+predictions differ for every item. Set the target independently to
+either prediction with equal probability. Each causal selector gets
+$n/2$ expected hits. For a deterministic selector with $n=2k$, assigning
+the long answer to exactly the omitted items and the short answer to
+the rest gives zero hits, versus $n$ for hindsight and $n/2$ in
+expectation for uniform assignment. These are existence examples.
+
+### Regrouping without copying the prefix
+
+The shared attention tensors concatenate a common prefix with one
+private suffix per row. A permutation of the batch therefore only needs
+to permute the suffix. Apply it to one temporary key or value view at a
+time, evaluate the two contiguous groups with the corresponding hidden
+states and per-layer features, then undo it. The persistent cursor is
+untouched during this step. For a suffix of length $q$, the largest KV
+permutation buffer is $nq\max_j d_j$ elements, independent of prefix
+length. Here $d_j$ denotes a stored KV width. Direct gathers of complete
+rows require the sum over sources of the prefix and suffix sizes times
+the group size. This comparison excludes the original attention tensors
+and model workspace, which are needed by both paths.
