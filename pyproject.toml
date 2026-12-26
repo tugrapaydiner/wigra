@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=69", "pybind11>=2.13,<4"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wigra"
+version = "0.1.0"
+description = "Write-interference-guided recurrent rank allocation"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+
+[tool.setuptools]
+packages = ["wigra"]

@@ -8,7 +8,7 @@ are visible by the current token. The allocator never sees the next query.
 
 ## Update and interference
 
-With $\lVert k\rVert\leq 1$, $0\leq\alpha,\beta\leq 1$, define
+With $\lVert k\rVert\leq 1$, $0\leq\alpha\leq 1$, $0\leq\beta\leq 2$, define
 
 $$
 A=\alpha(I-\beta kk^\top),\qquad
@@ -151,3 +151,32 @@ break orthogonality, in which case the plane costs are estimates. Neither
 proposition gives an end-to-end guarantee under changed downstream inputs,
 nonlinear normalization or an adversarial query shift. A query can be chosen
 along a discarded direction even when its forecast weight was negligible.
+
+## Generalized transitions
+
+The expansion works for any causal $M=A S + k v^\top$. Replace the
+coefficient update with $AX+kp^\top$ and the innovation with $\rho k$.
+The native `affine` entry point uses $A=\operatorname{diag}(w)+l r^\top$.
+This includes the transposed [RWKV-7](https://arxiv.org/abs/2503.14456)
+state update. Its local rank losses obey the same propositions. In the
+propagation bound use $\lVert A_j\rVert_2$ in place of $\alpha_j$.
+A contraction is no longer automatic.
+
+## Storage
+
+For $b\in\{4,8,16,32\}$, put
+$P_b(d)=\lceil bd/8\rceil + 4\,\mathbf 1_{b<16}$ bytes.
+The native pool reserves $R(P_b(d_k)+P_b(d_v))+4H$ bytes including per-head
+counts. A two-pass compaction moves packed columns in place. Only one head is
+unpacked at a time. The scratch buffers hold at most two packed alternatives
+per head, one head's expanded FP32 factors and linear-size auxiliary arrays.
+The spectral comparator also allocates a square Gram matrix and LAPACK work
+space. Library code, allocator bookkeeping, Python objects, inputs, outputs and
+optional traces are outside these buffer sizes.
+
+For integer packing we round coordinates against a symmetric absmax grid
+with limits 7 or 127. A value-side basis vector is rescaled to unit norm
+after rounding. For an INT4 coefficient row $x$ with integer codes $z$ we
+fit the scale $x^\top z / (z^\top z)$ for nonzero $z$. This is the
+least-squares amplitude for those codes and cannot increase the row norm.
+It does not guarantee mutual orthogonality of the rounded basis.
