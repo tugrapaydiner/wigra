@@ -57,8 +57,9 @@ S_t=(\mathrm{diag}(d_t)+l_t r_t^\top) S_{t-1}+k_t v_t^\top.
 $$
 
 The [training pass](bench/calibrate.py) estimates the diagonal of the
-discounted read sensitivity on eight WikiText-2 training articles. It weights
-read variance by squared gate, GroupNorm gain and output projection norm.
+discounted read sensitivity on eight passages from seven WikiText-2
+training articles. It weights read variance by squared gate, GroupNorm
+gain and output projection norm.
 A [second pass](bench/quota.py) uses six other training articles to fit a
 strong static competitor, minimizing interpolated per-head read errors under
 the same rank constraint by dynamic programming. Both passes see dense
@@ -189,6 +190,35 @@ peak memory suites on an otherwise idle machine. The timing suites use
 training inputs, a warm-up round and randomized method order. End-to-end
 latency includes prefill and encoding amortized over a fixed response.
 Measure peak resident memory separately in a new process per method.
+
+### Passage overlap and reading shortcuts
+
+The original [WikiText reader](bench/corpus.py) treats two formula lines
+in the test split as headings. Requiring blank rows around headings
+rejoins these fragments without changing a single eligible test passage
+or token at any evaluated length. The first RWKV fit includes two
+nonoverlapping passages from one training article for the same reason.
+The six quota articles are separate. The Bolt fit uses twelve articles.
+
+No run of 16 consecutive tokens from these calibration passages occurs
+in the evaluated WikiText-2 or PG-19 language passages with the same
+tokenizer, excluding the added start token. This check says nothing
+about overlap with either model's pretraining corpus.
+
+The supplementary SQuAD task converts one question per validation title
+into a four-way choice. A [lexical rule](bench/passages.py) ignores the
+question and chooses uniformly among options that occur as case-insensitive
+substrings of the full prefix. It finds one option for 34 titles and two
+for 14, yielding 85.42% expected accuracy. This shortcut limits what the
+task can show about reading comprehension. The rule has access to the
+original text and is outside the cache comparison.
+
+With the pinned data and tokenizers, reproduce the passage counts and
+lexical score without running either model.
+
+```sh
+python -m bench.passages "$DATA"
+```
 
 ### Interpreting memory measurements
 
