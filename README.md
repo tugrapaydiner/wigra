@@ -451,6 +451,23 @@ python -m bench.evidence "$OUT" robustness --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/robustness.json" stream_primary robustness
 ```
 
+### A sharp robust-recall ceiling
+
+For an exact counterexample, run `python -m bench.geometry`. The
+[clustered dictionary](THEORY.md#an-exact-separation-on-a-clustered-dictionary)
+has 64 labels per head. A hidden query can move up to 0.20 from its address
+before normalization. At most 263 of 512 addresses can be robust under
+the four-bit rank limits. A real-valued linear map attains the bound.
+The effect of the update rule can be much larger. A full-precision delta
+rule protects eight addresses and an additive rule protects all 512.
+
+The program prints both coordinate frames. `safe` gives the analytical
+counts for the real maps and sign caches. For packed linear states it
+counts computed class-boundary distances greater than 0.200001.
+`clean` and `survived` give native hits at the center and at both the center
+and a specified perturbation. These counts concern a finite construction
+separate from the sampled stream experiments.
+
 ### Optional INT4 decoder
 
 Call `cell.paired_unpack(True)` on a rank, matrix or associative cell to

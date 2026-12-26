@@ -849,6 +849,103 @@ can have rank $r+1$. The proposition applies to this expanded matrix.
 It requires orthonormal addresses and distinct labels. The general
 measurements below use the actual vocabulary and addresses.
 
+### An exact separation on a clustered dictionary
+
+The following construction separates the effect of rank, the update
+rule and the coordinate system. Take eight heads of width 64 and the
+same resource limits as for the primary stream. Write 64 unit keys with
+distinct labels in each head, then ask one uniformly selected question
+with no simultaneous write. An address is safe if its answer is correct
+for every perturbation of norm at most $1/5$ before normalization. Count
+the safe addresses among all 512 head-address pairs at this fixed state.
+
+Let $h_i$ be the rows of a normalized Sylvester Hadamard matrix $H$ of
+order 64, written as column vectors with first coordinate $1/8$. Set
+
+$$
+a=2/7,\qquad b=\sqrt{1-63(a/8)^2}-a/8,\qquad
+k_i=a h_i+b e_1 .
+$$
+
+The first coordinate of every key is $a/8+b$. Its other 63 coordinates
+have magnitude $a/8$. Thus the keys have unit norm and distinct keys
+have inner product $c=1-a^2=45/49$. Take the values $v_i$ to be any
+permutation of the Hadamard rows. The vocabulary consists of these 64
+vectors. A policy sees the numerical writes. It must commit its state
+before learning the address or perturbation.
+
+**Corollary to Proposition 7.** Across linear reads of rank at most
+48 per head with a total of at most 255, exactly 263 safe addresses
+are attainable in real arithmetic.
+
+*Upper bound.* At a head with rank $r$, consider any $m\ge 2$ safe
+addresses. Apply the proof of Proposition 7 to this subset, using
+$k_i-k_j=a(h_i-h_j)$. It gives
+
+$$
+r>2(m-1)(\epsilon/a)^2=\tfrac{49}{50}(m-1).
+$$
+
+For integer $r\le 48$ this implies $m\le r+1$. The bound also holds
+for $m\le 1$. Summing gives $255+8=263$. The same bound holds in
+expectation for a randomized state when the adversary sees its realization.
+
+*Attainment.* Give seven heads rank 32 and one rank 31. At rank $r$
+select any subset $J$ of $m=r+1$ keys. With $\bar v$ the mean of the
+selected values, use the centered map
+
+$$
+M_J=\sum_{i\in J}h_i(v_i-\bar v)^\top .
+$$
+
+Its rank is $m-1$. The common offset $b e_1$ drops out because all
+$h_i$ have the same first coordinate. At a selected address the distance
+to the boundary against another selected label is $a/\sqrt{2}$. Against
+an unselected label the distance is $a\sqrt{1-1/m}$. Both exceed $1/5$.
+This is an oracle over real maps. It pays neither for computing the map
+nor for representing its entries with finite precision. ∎
+
+**Two full-rank updates.** The additive state $\sum_i k_i v_i^\top$
+gives each correct class a gap of $a^2$ at the center. Each competing
+normal has length $a\sqrt{2}$, so all 512 addresses are safe. In contrast,
+a dense delta rule with unit rate and no decay returns the last class
+throughout every ball. Each earlier coefficient vector is first
+projected off the next key, reducing its norm to $\sqrt{1-c^2}$.
+Later projections cannot increase this norm. Before query normalization,
+every earlier score is at most $(1+\epsilon)\sqrt{1-c^2}$, below the last
+class score of at least $c-\epsilon$. Even removing the rank constraint
+would therefore leave this particular update with eight safe addresses.
+
+**Two reads of the same sign codes.** In the signed frame the normalized
+decoded keys equal $h_i$ and all decoded values are the same positive
+multiple of their label vectors. With continuous queries, softmax
+preserves the ordering of dot products. Orthogonality of the values
+makes the class scores proportional to those weights. The minimum
+pre-normalization gap between the matching key and any rival is at least
+$a-\sqrt{2}\epsilon>0$. The softmax cache protects all 512 addresses.
+
+Hamming distance on the same signs answers every center correctly.
+Every rival differs at exactly 32 of the small coordinates. Multiply
+17 of the differing coordinates by $-1/4$, moving a distance
+$5\sqrt{17}/112<1/5$. The rival is now 15 sign flips away, closer
+than the original at 17. No address is safe.
+
+**Changing coordinates.** Multiply the key and query columns by $H$,
+leaving the value space unchanged. Now $k_i'=a e_i+(b/8)\mathbf{1}$,
+which is positive in every coordinate. All pairwise distances and
+the real linear optimum are unchanged. Both caches replace exact code
+matches. Only the last value survives and both have eight safe addresses.
+This construction depends on the frame and the vocabulary. It gives
+no distributional ordering of the methods.
+
+In this example, four-bit factors use $8\cdot4+255\cdot72=18{,}392$
+bytes. Each sign cache allocates $8(4+143\cdot16)=18{,}336$ bytes.
+The respective product envelopes are 388,704 and 464,128, below the
+common limit of 524,288. The [finite evaluation](bench/geometry.py)
+computes the oracle maps, rebuilds each native state independently
+for every query and replays one perturbation per address. The exact
+claims above concern the real-valued formulas and the discrete codes.
+
 ### A per-query bound and a replayable perturbation
 
 The [robustness evaluation](bench/robustness.py) takes the same sampled
