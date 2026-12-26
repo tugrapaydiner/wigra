@@ -755,6 +755,21 @@ structure in the distribution of paired differences.
 This replication is conditional on the choice of follow-up question.
 Its estimates and decisions do not enter the original primary family.
 
+### Why Hamming lookup can saturate
+
+In the routing comparison the oldest possible target is 127 steps old.
+The sign cache can hold 143 entries per head. The [spherical
+calculation](THEORY.md#when-random-noise-leaves-sign-lookup-nearly-perfect)
+bounds the probability of another code matching the query at least as
+well, or of misreading the signed value. Under the idealized continuous
+generator, the probability of zero Hamming errors across both routes
+and all 1,536 independent streams exceeds 71%. This explains why even
+a large number of probes can have little power to distinguish very
+accurate lookup rules here. The calculation covers random noise only.
+
+Recompute the bounds in rational arithmetic with
+`python -m bench.isotropic`.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

@@ -1186,6 +1186,122 @@ computes the oracle maps, rebuilds each native state independently
 for every query and replays one perturbation per address. The exact
 claims above concern the real-valued formulas and the discrete codes.
 
+### When random noise leaves sign lookup nearly perfect
+
+Consider the [routing experiment](bench/routing.py) in real arithmetic.
+Draw all distinct key vectors, vocabulary vectors and noise directions
+independently and uniformly on the unit sphere in $d=64$ dimensions.
+Draw the schedule, address indices and labels independently of these
+vectors as in the generator. The two routes share every draw. Add noise
+of norm $1/5$ before normalizing each query.
+
+**Isotropic routing bound.** With 143 sign pairs per head, the error
+probability of Hamming lookup on any scored query in either route is
+below $5.94\cdot10^{-8}$. The probability of answering *every* query in
+both routes correctly on 1,536 independent streams exceeds $0.71495$.
+The second statement allows dependence among the probes of a stream.
+Both are model calculations for spherical draws. They omit
+floating-point rounding and impose no constraints on adversarial noise.
+
+*Proof.* A query concerns an earlier write in the same 128-step phase.
+There are fewer intervening writes than slots. The cache moves a
+duplicate code to the end and otherwise discards the oldest entry when
+full. A missing or overwritten target code therefore requires a collision
+with another address. Count all such collisions and all distance ties as
+possible errors, including ties with the current write.
+
+**Competing addresses.** Let $F$ be the number of signs changed when
+moving from the target $X$ to $X+Y/5$ for independent unit vectors $X,Y$.
+A given unrelated key has Hamming distance distributed as
+$\mathrm{Binomial}(d,1/2)$ conditional on $X,Y$. Count all competing
+addresses through the current phase, regardless of cache membership.
+This avoids conditioning on the survival of a competing code.
+
+For a prescribed set of $k\le d-2$ coordinates, the density of the
+projection of $X$ onto those coordinates is proportional to
+$(1-\|x\|^2)^{(d-k-2)/2}$ on the unit ball. Its maximum is
+$\Gamma(d/2)/(\pi^{k/2}\Gamma((d-k)/2))$. Conditional on $Y$, a sign
+change on each coordinate restricts $X$ to a box with side lengths
+$|Y_i|/5$. The squares of the coordinates of $Y$ have the Dirichlet law
+with parameters $1/2$, by normalizing independent squared Gaussians.
+Thus $\mathbb E\prod_{i=1}^k|Y_i|=\Gamma(d/2)/(\pi^{k/2}\Gamma((d+k)/2))$.
+Multiplying the maximum density by the mean volume gives
+
+$$
+\Pr[\text{all prescribed signs flip}]\le b_k=
+\frac{\Gamma(d/2)^2(5\pi)^{-k}}
+{\Gamma((d-k)/2)\Gamma((d+k)/2)}.
+$$
+
+For larger $k$ use $b_{d-2}$ by dropping constraints. In particular
+$\mathbb E\binom Fk\le\binom dk b_k$ without independence of the sign
+changes. Write $G(j)=2^{-d}\sum_{i=0}^j\binom di$ and let $\Delta$ be
+the forward difference. Expanding the shift operator
+$(I+\Delta)^F$ and dropping negative terms gives the per-competitor bound
+
+$$
+\mathbb E G(F)\le\sum_{k=0}^d
+\max(0,\Delta^kG(0))\binom dk b_k < p=3.336\cdot10^{-10}.
+$$
+
+**Decoding a value.** For a stored unit word $V$, the decoded vector
+is a positive multiple of its sign vector. The correct score after
+normalization is $S=\|V\|_1/\sqrt d$. An independent vocabulary word
+beats or ties it with conditional probability at most
+$(1-S^2)^{(d-1)/2}/2$. To see this, express the other word as a normalized
+Gaussian and align the first axis with the decoded vector. The first
+Gaussian must exceed $S/\sqrt{1-S^2}$ times the norm of the remaining
+coordinates. Apply $\Pr[Z\ge x]\le e^{-x^2/2}/2$ for a standard normal
+and $x\ge0$ by translating the tail integral. Average over the remaining
+squared norm using its chi-square Laplace transform.
+
+The logarithm of this cap bound is concave in $S$. Its tangent at $2/3$
+has slope $-t$ for $t=378/5$. For a standard Gaussian vector $W=RV$
+with independent radius and direction, $\mathbb E R\le\sqrt d$ and
+$\mathbb E R^2=d$. Jensen's inequality conditional on $V$ gives
+
+$$
+e^{-tS}\le
+\mathbb E\left[\exp\left(-b\|W\|_1+\tfrac25(R^2-d)\right)\mid V\right],
+\qquad b=t/d=189/160.
+$$
+
+Put $a=1/5$ and $I_j=\int_0^\infty x^j e^{-ax^2/2-bx}\,dx$.
+Integration by parts gives
+$0<a^3 I_3=b^2+2a-(b^3+3ab)I_0$.
+Using independence of Gaussian coordinates, the probability of error
+from this particular competing word is at most
+
+$$
+\tfrac12(5/9)^{63/2}e^{2t/3-2d/5}
+\left[\sqrt{2/\pi}\,\frac{b^2+2a}{b^3+3ab}\right]^d
+< q=4\cdot10^{-12}.
+$$
+
+**Counting the two routes.** Each head receives 176 distinct addresses
+over four phases in either route. A union bound gives $175p+255q$
+for a single probe. For a joint count, take the union of addresses seen
+by the target row and column up to and including the current phase.
+Each phase with that row busy contributes at most $80+44-40=84$
+addresses, and each quiet phase at most $8+44-4=48$. The row alternates.
+Each phase has equally many probes on busy and quiet rows. Subtracting
+the target leaves at most 65, 131, 197 and 263 competitors on average
+in successive phases. The first phase scores 896 probes after warm-up.
+Each later phase scores 1,008 after the first visit to each cell.
+An address common to both routes has the same score in both.
+
+There are only $256\cdot255$ possible ordered vocabulary confusions
+per stream, regardless of the number of queries. The chance of any
+error on one paired stream is therefore smaller than
+
+$$
+u=[896\cdot65+1008(131+197+263)]p+256\cdot255q=0.0002184248448.
+$$
+
+Independence across streams gives the lower bound $(1-u)^{1536}$.
+The [rational calculation](bench/isotropic.py) uses $\pi>3.14159$,
+$e<2.71829$ and $e^{0.4}>1.48$. ∎
+
 ### A per-query bound and a replayable perturbation
 
 The [robustness evaluation](bench/robustness.py) takes the same sampled
