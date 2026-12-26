@@ -126,6 +126,17 @@ PYBIND11_MODULE(_native, m) {
           "heads"_a, "key_dim"_a, "value_dim"_a, "rank"_a, "bits"_a, "basis"_a,
           "residual"_a, "compact"_a = false);
   common(sub);
+  sub.def(
+      "state8",
+      [](const SubspaceMemory &m) {
+        auto [core, counts, residual] = m.state8();
+        auto copy = [](auto x) {
+          return py::bytes(reinterpret_cast<const char *>(x.data()),
+                           x.size_bytes());
+        };
+        return py::make_tuple(copy(core), copy(counts), copy(residual));
+      },
+      "Copy packed INT8 core, per-head counts and occupied residual slots.");
   sub.def("set_forecast", &SubspaceMemory::set_forecast)
       .def_property_readonly("uses_gate", &SubspaceMemory::uses_gate)
       .def(

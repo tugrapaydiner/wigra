@@ -2,7 +2,9 @@
 #include "dense.h"
 #include "rank.h"
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <tuple>
 
 namespace wigra {
@@ -133,6 +135,16 @@ public:
         for (int j = 0; j < e; ++j)
           dc[i * e + j] = std::accumulate(axis(i, j), axis(i, j) + e, 0.f);
     }
+  }
+  // Borrow only the active prefix of the packed pool. The language
+  // binding copies these views before any subsequent write can run.
+  auto state8() const {
+    if (!complement || core.codec.bits != 8 || complement->key.bits != 8)
+      throw std::invalid_argument("expected an INT8 core and complement");
+    const auto &r = *complement;
+    size_t used = std::accumulate(r.counts.begin(), r.counts.end(), size_t{0});
+    return std::tuple{std::span(core.store), std::span(r.counts),
+                      std::span(r.storage).first(used * r.stride)};
   }
   bool uses_gate() const { return !regression.empty(); }
   bool share_workspace(const SubspaceMemory &other) {

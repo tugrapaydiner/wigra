@@ -39,6 +39,7 @@ struct Plan {
 // One batch element, attention layer and recurrent pool. State is packed
 // contiguously by head. Candidate factors live only in the token workspace.
 class RankMemory {
+  friend class SubspaceMemory;
   int h, d, e, capacity, lower, upper;
   Codec key, value;
   int stride, pivots;

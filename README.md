@@ -616,6 +616,41 @@ python -m bench.report "$CLEAN" "$CLEAN/followup.json" \
   pivot_pg controls_pg pivot_replica time_pivot memory_pivot
 ```
 
+### Separating one-step errors from accumulated errors
+
+The [component replay](bench/carry.py) follows up the difference
+between the native and NumPy implementations on the 12 books in
+`pivot_replica`. It uses the same layers as the forecast replay
+(3, 11 and 19, zero-based). It is a numerical diagnostic outside
+the inference budget.
+
+Freeze each layer's input sequence to the one recorded in the
+corresponding native run. After each write, copy the native packed
+state into the NumPy implementation except for the components named
+in the `carry` column. For example, `core` preserves the NumPy core
+and replaces its residual with the native residual. Compare before
+making these copies. The current read precedes truncation. The two
+state errors use the decoded packets after truncation, reconstructing
+the residual matrix to remove sign and basis ambiguity in the factors.
+
+For each component, report the square root of total squared error
+divided by total squared reference norm. Count unequal head ranks,
+updates with any rank difference, and the minimum number of column
+transfers to make the two rank vectors agree (half their L1 distance).
+Equal counts can hide different retained directions. These replays
+hold the inputs fixed and cannot attribute a downstream loss change
+to a single layer. The four conditions share one native score per
+book and policy.
+
+After generating the two PG-19 reference tables, run
+
+```sh
+mkdir "$OUT/numerics"
+python -m bench.carry "$DATA" "$OUT/numerics/carry.csv"
+python -m bench.carry_report "$OUT/numerics" --books "$CLEAN" \
+  --output "$OUT/numerics/summary.json"
+```
+
 ### Which intervention accounts for the gain?
 
 The WikiText results motivated a separate analysis of two ordered

@@ -9,6 +9,7 @@ namespace wigra {
 // Each value coordinate owns one (possibly packed) row along the key axis.
 // Quantization occurs after the current read, just like rank reduction.
 class MatrixMemory {
+  friend class SubspaceMemory;
   int h, d, e, width;
   Codec codec;
   bool ia, additive, ungated;
