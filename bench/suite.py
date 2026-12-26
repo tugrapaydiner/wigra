@@ -128,6 +128,26 @@ def load_protocol():
     }
 
 
+def allocation_protocol():
+    """Paired PG-19 comparisons along two fixed sequences of interventions."""
+    return {
+        "paths": {
+            "rwkv_pg": {
+                "metric": "nll",
+                "methods": ["weighted16", "branch16", "adaptive16", "causal16"],
+            },
+            "bolt_pg": {
+                "metric": "kl",
+                "methods": ["fixedquota", "guardstatic", "guardrate", "guarded"],
+            },
+        },
+        "effects": ["first", "second", "forecast", "total", "earlier_minus_forecast"],
+        "alpha": 0.01,
+        "replicates": 200000,
+        "seed": 531611,
+    }
+
+
 def catalog():
     """Add the follow-up and supplementary comparisons to the frozen program."""
     experiments = protocol()["suites"]

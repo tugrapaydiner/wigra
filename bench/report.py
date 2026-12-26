@@ -11,6 +11,7 @@ from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, median_band, paired_time, service
 from .suite import (
     PIVOT_TABLES,
+    allocation_protocol,
     catalog,
     load_protocol,
     parse_runs,
@@ -556,6 +557,36 @@ def load_replication(rows, spec):
     }
 
 
+def allocation_effects(tables, specs):
+    """Keep the same book together across checkpoints and interventions."""
+    plan = allocation_protocol()
+    blocks = []
+    order = None
+    for name, path in plan["paths"].items():
+        ids = dimensions(specs[name])[0]
+        if order is None:
+            order = ids
+        require(ids == order, "unpaired book collections")
+        losses = matrix(tables[name], specs[name], path["methods"], path["metric"])
+        steps = losses[:, :-1] - losses[:, 1:]
+        total = losses[:, 0] - losses[:, -1]
+        blocks.append(np.column_stack([steps, total, total - 2 * steps[:, -1]]))
+    x = np.column_stack(blocks)
+    tail = plan["alpha"] / (2 * x.shape[1])
+    bands = intervals(x, tail, plan["replicates"], plan["seed"], bounded=False)
+    results = {}
+    for i, name in enumerate(plan["paths"]):
+        panel = {}
+        for j, term in enumerate(plan["effects"], i * len(plan["effects"])):
+            panel[term] = {
+                "mean": float(x[:, j].mean()),
+                "positive": int((x[:, j] > 0).sum()),
+                **{k: v[:, j].tolist() for k, v in bands.items()},
+            }
+        results[name] = panel
+    return {"units": len(x), "family_coverage": 1 - plan["alpha"], "effects": results}
+
+
 def retention(tables, specs):
     """When do per-request state savings cover the extra shared tables?"""
     result = {}
@@ -647,6 +678,8 @@ def analyze(directory, names):
         )
     if "bolt_primary" in tables:
         extra["bolt_nll"] = fidelity_tradeoff(plan, tables["bolt_primary"])
+    if allocation_protocol()["paths"].keys() <= tables.keys():
+        extra["allocation"] = allocation_effects(tables, specs)
     if "risk" in tables:
         extra["risk"] = risk_analysis(tables, specs)
     if set(PIVOT_TABLES) <= tables.keys():

@@ -13,6 +13,7 @@ from .evidence import require
 from .report import analyze
 from .suite import (
     PROTOCOL,
+    allocation_protocol,
     catalog,
     load_protocol,
     pivot_protocol,
@@ -68,6 +69,7 @@ def records(directory):
         "settings": catalog(),
         "rotations": pivot_protocol(),
         "cache": shape_protocol(),
+        "allocation": allocation_protocol(),
         "load_replication": load_protocol(),
         "routing": routing_protocol(),
     }

@@ -462,6 +462,35 @@ python -m bench.report "$CLEAN" "$CLEAN/followup.json" \
   pivot_pg controls_pg pivot_replica time_pivot memory_pivot
 ```
 
+### Which intervention accounts for the gain?
+
+The WikiText results motivated a separate analysis of two ordered
+sequences of policies. The [allocation protocol](bench/suite.py)
+specifies the sequences before scoring PG-19. Use the 100 paired books
+from the existing RWKV and Bolt runs. Measure RWKV negative log likelihood
+and Bolt divergence from the dense model, both in nats per token.
+
+| Step | RWKV | Bolt |
+| --- | --- | --- |
+| 0 | Equal fixed residual widths, weighted16 | Equal matrix shares, fixedquota |
+| 1 | Fit fixed per-head widths, branch16 | Free 10% for static reallocation, guardstatic |
+| 2 | Allow transfers with a quota prior, adaptive16 | Price current feature energy, guardrate |
+| 3 | Add the live sensitivity forecast, causal16 | Add observed query sensitivity, guarded |
+
+Write $L_j$ for the loss of policy $j$ on one book and
+$g_j=L_{j-1}-L_j$ for each step's gain. For each checkpoint estimate the
+three mean gains, their sum and the difference $g_1+g_2-g_3$. A positive
+difference means the first two steps together save more loss than the
+last step. The steps are conditional on this particular order. Effects
+can change when interventions are combined in a different order.
+
+Use a separate approximate 99% family for these ten means. Each tail
+receives 0.0005. Take the outer envelope of paired Student and percentile
+intervals, using 200,000 whole-book resamples with seed 531611. Keep each
+book together across both checkpoints. Interpret a direction only if
+both limits have the same strict sign. The analysis makes no change to
+the primary targets or the other PG-19 comparisons.
+
 ### Conditional error over a full sequence
 
 For the first 32 primary stream seeds, integrate the squared distance to
