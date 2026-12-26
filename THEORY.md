@@ -233,6 +233,105 @@ encoding per head per pivot. For fixed $J$, average time per token remains
 linear in the factor sizes. Comparing policies with the same $J$ separates
 the effect of transferring rank from the effect of more rotations.
 
+### Which planes should compete?
+
+The counterexample in Proposition 4 hides the cheap direction in two
+incumbent columns. We can examine that plane directly. For an expanded
+head of width $n\ge2$, call the last column the hub. The star contains
+its $n-1$ incident edges. Add a matching between consecutive remaining
+columns, $(1,2),(3,4),\ldots$, leaving the last resident unpaired when
+necessary. This adds $\lfloor(n-1)/2\rfloor$ edges. A removal may use
+any singleton or one edge. Each edge costs one weighted inner product
+and a two-dimensional solve once the diagonal is known.
+
+**Sharp single-removal bound.** Let $G=B^\top C B$ have increasing
+eigenvalues with spread $D=\lambda_n-\lambda_1>0$. Let $\ell_E$ be
+the minimum Rayleigh quotient on the permitted supports. Over all such
+positive semidefinite matrices, the largest possible normalized excess
+$(\ell_E-\lambda_1)/D$ is
+
+| Permitted edges | Sharp excess |
+| --- | --- |
+| Star | $1-1/(n-1)$ |
+| Star plus the matching | $1-2/n$ |
+| All pairs | $1-2/n$ |
+
+The matching uses the minimum number of extra edges needed to achieve
+the last bound while retaining the star.
+
+*Proof.* For any unit bottom eigenvector $u$, let
+$p=\max_S\sum_{i\in S}u_i^2$ over eligible supports. Its normalized
+restriction to a maximizing support has squared overlap $p$ with $u$.
+Its excess is at most $D(1-p)$. Equality holds for the optimal support on
+$G=\lambda_1 I+D(I-uu^\top)$, since the largest possible squared overlap
+is exactly $p$. The choice $\lambda_1=0$ needs only $n-1$ key dimensions.
+
+For the star, the largest incident sum is at least
+$u_n^2+(1-u_n^2)/(n-1)$, with minimum $1/(n-1)$ attained by uniform
+mass on the residents. For even $n$, the resident pairs and the edge
+from the unmatched resident to the hub form a perfect matching. For odd
+$n$, assign weight $1/2$ to each edge of the triangle on the hub and
+the first two residents, then weight one to each remaining resident
+pair. In both cases every vertex has incident weight one. The weighted
+edge sums total one, with total weight $n/2$, so $p\ge2/n$. Uniform
+mass on all vertices attains equality even for all pairs.
+
+With fewer added edges, $k\ge2$ residents are untouched by any added
+edge. Give each
+untouched resident mass two, the others mass one and the hub zero, then
+normalize. Every eligible support has mass at most $2/(n-1+k)<2/n$.
+The same matrix construction proves necessity. ∎
+
+This is a worst-case additive guarantee. A particular excluded pair
+can be much better than any checked pair. For $n>2$, even all pairwise
+comparisons can incur positive loss at $\lambda_1=0$.
+
+### Optimizing two removals together
+
+Suppose the value frame is orthonormal and the objective is evaluated
+before rounding. Each offer removes one direction, either a singleton
+priced at $G_{ii}$ or a plane's cheaper direction at the smaller eigenvalue.
+Allow two orthogonal removals. If their true supports overlap in one
+coordinate, their inner product cannot vanish. If they occupy the same
+plane, they remove both coordinates and can be replaced by two singletons.
+Thus a minimum-cost pair of disjoint offers is exact for this action set.
+The prices add because the removed value directions are orthogonal.
+
+**Linear search.** Find a cheapest offer $e$. First try $e$ and a
+cheapest disjoint partner. If an optimal solution has an offer disjoint
+from $e$, its other offer can be replaced by $e$ at no higher cost.
+Otherwise the optimum meets both ends of $e$ separately. This case
+requires $e$ to be an edge. For each endpoint keep the two cheapest
+offers touching it and avoiding the opposite endpoint. Each offer on
+one side conflicts with at most one offer on the other side, since there
+is only one offer per support. Some optimum uses just these lists.
+Checking their four possible combinations finishes the search in
+$O(n+|E|)$ time. This also covers $n=2$, where the two singletons
+can be the only feasible pair.
+
+If the best one- and two-removal prices are $a$ and $b$, then $b\ge2a$.
+The marginal list $(a,b-a)$ therefore preserves Proposition 2 even when
+the optimal two-removal state uses different axes from the one-removal
+state. This menu contains every original plane decision in cost or
+improves it, including dropping the surviving rotated column. The
+guarantee applies to one action with the same inputs, orthonormal
+frame and loss weights. Packing and future reads can change the ordering.
+
+The [native solver](cpp/matching.h) stages the innovation and at most
+three alternative rotated columns per head. With no innovation it allows
+one donation. The matching policy uses the last resident as the hub
+in this case, while the star ablation allows only a singleton donation.
+The additional arithmetic allowance for either policy is
+
+$$
+R(d_k+32)+H\big[20(d_k+d_v)+256\big].
+$$
+
+There are at most $R/2$ extra weighted products and plane solves, plus
+two extra rotated, normalized and encoded alternatives per head. The
+menu is reused between heads. Three index pairs and staging offsets per head
+suffice after scoring. The persistent state is unchanged.
+
 ## Limits of the bounds
 
 If $(1-\epsilon)C\preceq\widehat C\preceq(1+\epsilon)C$ with $\epsilon<1$,
@@ -475,8 +574,9 @@ For $b\in\{4,8,16,32\}$, put
 $P_b(d)=\lceil bd/8\rceil + 4\,\mathbf 1_{b<16}$ bytes.
 The native pool reserves $R(P_b(d_k)+P_b(d_v))+4H$ bytes including per-head
 counts. A two-pass compaction moves packed columns in place. Only one head is
-unpacked at a time. The scratch buffers hold at most two packed alternatives
+unpacked at a time. The default policy holds at most two packed alternatives
 per head, one head's expanded FP32 factors and linear-size auxiliary arrays.
+Multiple pivots and resident pairs use the extra staging described above.
 The spectral comparator also allocates a square Gram matrix and LAPACK work
 space. Library code, allocator bookkeeping, Python objects, inputs, outputs and
 optional traces are outside these buffer sizes.

@@ -40,6 +40,7 @@ FIELDS = {
     "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
     "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
+    "planes": "seed case decisions wigra_cost wigra_future star_cost star_future matching_cost matching_future complete_cost complete_future",
     "oracle": "seed case decisions transfers spearman wigra_cost wigra_future stay_cost stay_future oracle_cost oracle_future",
     "recurrent": "split article engine compact method budget tokens correct nll_sum second_half_sum state products workspace static shifts",
     "ledger": "split article task seed length total method budget tokens matched correct answers choice_nll state shifts",
@@ -68,7 +69,14 @@ def dimensions(spec):
     runner, opts = spec["runner"], spec["args"]
     methods = opts.get("methods", [opts.get("method", "")])
     strata = [""]
-    if runner in ("streams", "oracle", "risk", "robustness", "stream_replica"):
+    if runner in (
+        "streams",
+        "oracle",
+        "planes",
+        "risk",
+        "robustness",
+        "stream_replica",
+    ):
         units = range(opts["first"], opts["first"] + opts["count"])
         strata = CASES
     elif runner == "timing":
@@ -350,6 +358,16 @@ def validate(row, runner, opts):
             row["policy"],
         ]
         require(min(np.diff(chain)) >= -1.0e-5, "conditional risk inequality")
+    elif runner == "planes":
+        labels = ("complete", "matching", "star", "wigra")
+        costs = [row[m + "_cost"] for m in labels]
+        require(
+            0 < row["decisions"] <= 248
+            and min(costs) >= 0
+            and min(np.diff(costs)) >= -1e-5
+            and min(row[m + "_future"] for m in labels) >= 0,
+            "inconsistent support graph comparison",
+        )
     elif runner == "oracle":
         require(
             min(

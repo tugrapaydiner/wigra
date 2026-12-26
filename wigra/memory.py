@@ -37,7 +37,9 @@ def memory(
     trace reports the unscaled loss difference from retaining the full
     encoded expansion, which can be negative. Fixed and spectral use
     equal quotas unless supplied. Rebase recycles a fixed-quota subspace.
-    no_rotation restricts planes to their axes.
+    no_rotation restricts planes to their axes. The star policy optimizes
+    joint removals on innovation planes. The matching policy adds disjoint
+    resident pairs, with fixed_matching as its fixed-width control.
     For wigra and fixed, pivots sets the maximum number of successive
     rotations with the residual innovation (1 to 16). Only the changed
     columns are encoded for the alternative with one fewer rank.
@@ -81,6 +83,7 @@ def memory(
                 value_dim,
                 max_products,
                 packet=policy == "packet",
+                matching=policy in ("star", "matching", "fixed_matching"),
                 pivots=pivots,
             ),
         )

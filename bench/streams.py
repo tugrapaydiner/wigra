@@ -155,6 +155,9 @@ def build(name, budget, heads, width):
     policy = {
         "wigra": "wigra",
         "fixed": "fixed",
+        "star": "star",
+        "matching": "matching",
+        "local": "fixed_matching",
         "packet": "packet",
         "capped": "wigra",
         "axis": "no_rotation",
@@ -165,7 +168,7 @@ def build(name, budget, heads, width):
         "free": "wigra",
     }[mode]
     average = (budget - 4) // (2 * row_bytes(d, bits))
-    floor = 1 if mode == "free" else max(1, average // 2)
+    floor = 1 if mode == "free" else min(48, d, max(1, average // 2))
     if mode == "capped":
         # Match the additional arithmetic paid by packet pricing by
         # keeping its pool size, while using the original plane prices.

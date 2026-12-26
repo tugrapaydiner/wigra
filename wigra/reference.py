@@ -39,7 +39,7 @@ def expand(pair, k, v, alpha, beta):
 
 @dataclass
 class Proposal:
-    """Nested alternatives. Removing prefixes of costs indexes states."""
+    """Cumulative cost prefixes index states, which can use different axes."""
 
     states: list
     costs: list[float]
@@ -89,6 +89,73 @@ def propose(pair, metric, grew, lower, pivots=1):
         j = int(norms.argmin())
         options.costs.append(float(norms[j]))
         options.states.append((np.delete(x, j, axis=1), np.delete(u, j, axis=1)))
+    return options
+
+
+def sparse(pair, metric, grew, lower, graph="matching"):
+    """Optimize one and two removals separately on a support graph.
+
+    This small-problem specification enumerates disjoint cuts in order
+    of price. The native solver only examines a linear number of offers.
+    """
+    x, u = pair
+    n = x.shape[1]
+    if graph not in ("star", "matching", "complete"):
+        raise ValueError("unknown support graph")
+    options = Proposal([pair], [], bool(grew and n <= lower))
+    floor = min(lower, n - int(grew))
+    if n <= floor:
+        return options
+    edges = []
+    if grew or graph != "star":
+        edges = [(i, n - 1) for i in range(n - 1)]
+    if graph == "matching":
+        edges += [(i, i + 1) for i in range(0, n - 2, 2)]
+    if graph == "complete":
+        edges += [(i, j) for j in range(1, n - 1) for i in range(j)]
+    price = []
+    axes = []
+    if edges:
+        planes = x.T[np.asarray(edges)]
+        blocks = (planes * metric) @ planes.transpose(0, 2, 1)
+        values, vectors = np.linalg.eigh(blocks)
+        price.extend(np.maximum(values[:, 0], 0.0))
+        axes = vectors[:, :, 1]
+        axes[values[:, 0] == values[:, 1]] = [1, 0]
+    edges.extend((i, i) for i in range(n))
+    price.extend(np.sum(metric[:, None] * x**2, axis=0))
+    order = sorted(range(len(edges)), key=price.__getitem__)
+
+    def reduced(*cuts):
+        keep = np.ones(n, dtype=bool)
+        matrices = x.copy(), u.copy()
+        for index in cuts:
+            i, j = edges[index]
+            keep[j] = False
+            if i != j:
+                for a in matrices:
+                    a[:, i] = a[:, [i, j]] @ axes[index]
+        return tuple(a[:, keep] for a in matrices)
+
+    best = order[0]
+    options.states.append(reduced(best))
+    options.costs.append(float(price[best]))
+    if not grew or n < floor + 2:
+        return options
+    joint = np.inf
+    for pos, a in enumerate(order):
+        if 2 * price[a] >= joint:
+            break
+        i, j = edges[a]
+        for b in order[pos + 1 :]:
+            if price[a] + price[b] >= joint:
+                break
+            if i not in edges[b] and j not in edges[b]:
+                joint = price[a] + price[b]
+                choice = a, b
+                break
+    options.states.append(reduced(*choice))
+    options.costs.append(float(joint - price[best]))
     return options
 
 

@@ -575,6 +575,31 @@ responses, using the actual first steps of each timed continuation.
 They charge the whole measured prefill and encoding cost even for one
 step. They do not project beyond the timed length.
 
+### Pairing resident columns
+
+The original local oracle motivated a separate test of which columns
+can compete for removal. With `policy="matching"`, each innovation
+competes against every resident and disjoint resident pairs can also
+merge. The [support bound and algorithm](THEORY.md#which-planes-should-compete)
+show why this sparse choice has the same worst-case additive guarantee
+as checking all pairs for a single removal. The policy optimizes two
+removals jointly in linear time. `star` isolates joint removal on the
+original planes. `fixed_matching` keeps widths fixed.
+
+* `matching_oracle` replays the original FP64 states. It measures
+  loss immediately and over the same eight open-loop steps, adding
+  a reference that checks every pair. Each intervention lasts one write.
+* `matching_stream` uses 128 new seeds starting at 827101, all seven
+  workloads, the original 512 steps, 18,432 bytes and 524,288 scalar
+  products or divisions per layer. It compares INT4 matching to the
+  original dynamic and fixed policies, joint removal on the star,
+  fixed matching (`local4`), sign softmax and Hamming lookup. For each
+  paired recall difference, average cases within seed. Use a separate
+  99% family across six comparisons with the same envelope as the
+  primary recall analysis, 100,000 draws and resampling seed 119773.
+* `time_matching` measures these seven policies in the same randomized
+  rounds. None of these runs changes the original decision rule.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

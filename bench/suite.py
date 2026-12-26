@@ -14,6 +14,7 @@ RUNNERS = {
     "stream_replica",
     "continuation",
     "oracle",
+    "planes",
     "risk",
     "robustness",
     "recurrent",
@@ -213,6 +214,24 @@ def catalog():
             "methods": ["wigra4", "fixed4", "hamming1", "sign1"],
         },
     }
+    methods = ["matching4", "wigra4", "star4", "fixed4", "local4", "sign1", "hamming1"]
+    experiments["matching_stream"] = {
+        "runner": "streams",
+        "args": {
+            **experiments["stream_primary"]["args"],
+            "methods": methods,
+            "first": 827101,
+            "count": 128,
+        },
+    }
+    experiments["matching_oracle"] = {
+        "runner": "planes",
+        "args": experiments["oracle"]["args"].copy(),
+    }
+    experiments["time_matching"] = {
+        "runner": "timing",
+        "args": {**control, "methods": methods},
+    }
     return experiments
 
 
@@ -221,7 +240,14 @@ def command(spec, data, destination):
     if runner not in RUNNERS:
         raise ValueError("unknown experiment")
     args = [sys.executable, "-m", "bench." + runner]
-    if runner not in ("streams", "oracle", "risk", "robustness", "stream_replica"):
+    if runner not in (
+        "streams",
+        "oracle",
+        "planes",
+        "risk",
+        "robustness",
+        "stream_replica",
+    ):
         args.append(str(data))
     args.append(str(destination))
     for name, value in spec["args"].items():

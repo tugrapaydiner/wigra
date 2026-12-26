@@ -34,10 +34,26 @@ def packet_products(heads, key_dim, value_dim, ranks):
     )
 
 
-def capacity(heads, key_dim, value_dim, maximum, *, packet=False, pivots=1):
+def matching_products(heads, key_dim, value_dim, ranks):
+    """Charge resident planes and three alternative rotated replacements."""
+    return (
+        plane_products(heads, key_dim, value_dim, ranks)
+        + ranks * (key_dim + 32)
+        + heads * (20 * (key_dim + value_dim) + 256)
+    )
+
+
+def capacity(
+    heads, key_dim, value_dim, maximum, *, packet=False, pivots=1, matching=False
+):
     """Maximum pool under the product cap alone, excluding any fixed core."""
 
+    if (packet and matching) or ((packet or matching) and pivots != 1):
+        raise ValueError("choose one pricing rule")
+
     def cost(ranks):
+        if matching:
+            return matching_products(heads, key_dim, value_dim, ranks)
         if packet:
             return packet_products(heads, key_dim, value_dim, ranks)
         return plane_products(heads, key_dim, value_dim, ranks, pivots)

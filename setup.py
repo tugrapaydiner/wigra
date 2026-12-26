@@ -29,6 +29,7 @@ setup(
                 "cpp/codec.h",
                 "cpp/rank.h",
                 "cpp/packet.h",
+                "cpp/matching.h",
                 "cpp/dense.h",
                 "cpp/packed.h",
                 "cpp/subspace.h",

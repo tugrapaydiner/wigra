@@ -139,6 +139,10 @@ def summary(rows, runner):
             **keep("capacity"),
             **{k: ratio(rows, k, "probes") for k in fields},
         )
+    elif runner == "planes":
+        result.update(
+            {k: sum(row[k] for row in rows) for k in FIELDS["planes"].split()[2:]}
+        )
     elif runner == "oracle":
         result.update(
             decisions=sum(r["decisions"] for r in rows),
@@ -616,6 +620,37 @@ def analyze(directory, names):
                 for i, c in enumerate(cols)
             }
         extra["pricing"] = results
+    if {"oracle", "matching_oracle"} <= tables.keys():
+        for index, row in tables["matching_oracle"].items():
+            original = tables["oracle"][index]
+            require(
+                row["decisions"] == original["decisions"]
+                and original["oracle_cost"] <= row["complete_cost"] + 1e-5
+                and all(
+                    math.isclose(row[k], original[k], rel_tol=1e-7, abs_tol=1e-9)
+                    for k in ("wigra_cost", "wigra_future")
+                ),
+                "different local oracle trajectories",
+            )
+    if "matching_stream" in tables:
+        spec = specs["matching_stream"]
+        methods = spec["args"]["methods"]
+        y = matrix(tables["matching_stream"], spec, methods, "recall")
+        x = y[:, :1] - y[:, 1:]
+        bands = intervals(x, 0.005 / x.shape[1], 100000, 119773, bounded=True)
+        extra["matching_stream"] = {
+            "metric": "recall",
+            "units": len(y),
+            "method": methods[0],
+            "family_coverage": 0.99,
+            "advantage": {
+                m: {
+                    "mean": float(x[:, i].mean()),
+                    **{k: b[:, i].tolist() for k, b in bands.items()},
+                }
+                for i, m in enumerate(methods[1:])
+            },
+        }
     if {"stream_primary", "packet_stream"} <= tables.keys():
         base = specs["stream_primary"]
         y = matrix(tables["stream_primary"], base, ["wigra4", "wigra8"], "recall")

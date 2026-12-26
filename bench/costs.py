@@ -3,7 +3,12 @@
 import re
 
 from wigra import row_bytes
-from wigra.budget import core_products, packet_products, plane_products
+from wigra.budget import (
+    core_products,
+    matching_products,
+    packet_products,
+    plane_products,
+)
 
 # Scalar product or division allowances per head, pooled over a layer.
 LIMITS = {1152: 32768, 2304: 65536, 4352: 131072}
@@ -40,6 +45,8 @@ def stream_products(name, budget, heads, width, state):
         # same arithmetic ceiling as for scalar attention for comparability.
         return slots * (6 * d + 16) + heads * (12 * d + 48)
     total = (state - 4 * heads) // (2 * row_bytes(d, b))
+    if mode in ("matching", "star", "local"):
+        return matching_products(heads, d, d, total)
     cost = packet_products if mode == "packet" else plane_products
     return cost(heads, d, d, total)
 
