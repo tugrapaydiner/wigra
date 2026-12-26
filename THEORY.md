@@ -527,6 +527,111 @@ previous compression and rounding. A single sampled error can fall below
 a conditional expectation. These are squared errors with no implication
 of a matching bound on top-1 recall.
 
+### A sharp causal bound with slow transfers
+
+A rank decision can be locally optimal and still leave the wrong head
+with most of the capacity after a change in load. The following
+two-head problem separates the cost of moving columns from the cost of
+learning which head needs them.
+
+Use integers $1\le m<r$, $b=r-m$ and $a\ge r+m$. Two identity maps
+of size $a$ share $2r$ columns. After step $t$ the head widths are
+$r+x_t$ and $r-x_t$, with integer $x_t$, $|x_t|\le m$ and $|x_t-x_{t-1}|\le1$.
+A sign $Z_t$ designates the broad head, first for $+1$ and second for
+$-1$. Probe one uniformly random head **after** compression. The broad
+head receives a uniformly random coordinate from all $a$ coordinates.
+The other head receives one from the first $b$. A probe is a read of
+the committed state with no additional write. Given the sign, the draw
+is independent of the history and of the committed state.
+
+Conditional on the sign and widths the minimum mean squared error is
+
+$$
+L_t^*=\frac{a-r-Z_t x_t}{2a}.
+$$
+
+The identity on the broad head costs at least one unit of squared
+Frobenius error per missing direction. Both heads can retain the first
+$b$ coordinates. These facts give the lower bound and show equality
+for coordinate projectors. Crucially, the same projectors can achieve
+it for *both* signs at a given width.
+
+**Realizability over time.** Cycle through coordinates $b+1,\ldots,a$
+in the same order on both heads. Write $k=v=e_i$ with unit rate and
+no decay. This sets row $i$ to the identity row and preserves the dense
+identity. Initialize by writing the first $b$ coordinates and sweeping
+the cycle. At width $s$, keep the first $b$ coordinates and the $s-b$
+most recent distinct cycle entries. The new window is contained in the
+old window plus the current write, since a width grows by at most one.
+This realizes every admissible path by discarding columns. The writes
+carry no information about the load. Arithmetic and storage here are
+exact and only the committed rank is charged.
+
+**Optimal tracking.** Suppose the sign flips independently each step
+with probability $0<p<1$. Measure gains in mean squared error relative
+to equal fixed widths, with a positive gain denoting a reduction. The
+largest long-run gains are
+
+$$
+g_{\rm seen}=\frac{m}{2a[1+(2m-1)p]},\qquad
+g_{\rm delayed}=|1-2p|\,g_{\rm seen}.
+$$
+
+The first policy observes $Z_t$ before deciding. The second observes
+the sign only after deciding, with $Z_{t-1}$ known and no other
+predictive information. Both know $p$. The bounds allow randomized
+controllers and arbitrary rank-limited linear maps at each step.
+With the sign given and no limit on transfer speed the corresponding
+gain is $m/(2a)$. The denominator $1+(2m-1)p$ measures the loss of
+this advantage from limited mobility.
+
+*Proof.* With the sign observed, maximize the expected sum of $Z_t x_t$.
+For $n$ steps left, let $y=Z_t x_{t-1}$ and $z=Z_t x_t$. Write
+$V_0=0$ and
+
+$$
+G_n(z)=z+(1-p)V_{n-1}(z)+pV_{n-1}(-z),\qquad
+V_n(y)=\max_{|z-y|\le1,\ |z|\le m}G_n(z).
+$$
+
+Every forward difference of $V_n$ belongs to $[0,u_n]$ for
+$u_n=(1-(1-p)^n)/p$. Indeed, assuming the previous bound, the
+differences of $G_n$ are at least $1-pu_{n-1}=(1-p)^{n-1}>0$ and
+at most $1+(1-p)u_{n-1}=u_n$. Thus $V_n(y)=G_n(\min(m,y+1))$,
+which preserves the bound and starts the induction from $V_0$.
+Moving one column toward the broad head until saturation is optimal
+at every finite horizon. Randomization cannot improve the maximum.
+
+The resulting chain on $(x_t,Z_t)$ has stationary mass $c$ at each
+interior position and sign. It has mass $c/p$ at each of $(m,+1)$
+and $(-m,-1)$ and zero at the two remaining endpoints. Incoming mass
+at an interior state is $(1-p)c+pc=c$, or $p(c/p)=c$ just after
+leaving an endpoint. An occupied endpoint receives $c+(1-p)c/p$.
+The accessible states communicate and have a self-loop at saturation.
+Normalization gives $2c(2m-1+1/p)=1$. Only the endpoints contribute
+to $\mathbb E[Z_t x_t]=2mc/p$, proving the first formula.
+
+For delayed observations,
+$\mathbb E[Z_t x_t]=(1-2p)\mathbb E[Z_{t-1} x_t]$.
+For $p\ne1/2$ the sign of $(1-2p)Z_{t-1}$ is observed and follows the
+same transition law. Apply the finite-horizon argument to this predictor.
+At $p=1/2$ the advantage is zero for every choice of widths when the
+projections attain their conditional lower bounds. ∎
+
+**A single reversal.** Start at saturation on the previously broad head
+and hold the new sign for $T$ steps. The best possible aligned displacement
+at step $t$ is $\min(m,t-m)$. Hence the cumulative gain over equal widths is
+
+$$
+\frac{1}{2a}\left[Tm-\sum_{t=1}^T(2m-t)_+\right].
+$$
+
+For $1\le T\le 2m$ the numerator is $T(T+1-2m)/2$. Each later step
+adds $m$. The gain is positive exactly when $T>2m-1$. This assumes a saturated
+starting state. A controller anticipating the switch could start earlier.
+The result concerns squared read error on nested orthogonal dictionaries.
+It does not predict classification accuracy on the noisy routing experiment.
+
 ### Forecast error with packed actions
 
 Fix the actual action menu, including rotations, caps and rounding.
