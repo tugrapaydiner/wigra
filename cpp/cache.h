@@ -233,6 +233,7 @@ public:
     if (pool)
       victims.reserve(total);
   }
+  void paired_unpack(bool on) { key.codec.paired = value.codec.paired = on; }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .evidence import FIELDS, dimensions, read, require
-from .inference import assess, intervals, matrix, service
+from .inference import assess, intervals, matrix, paired_time, service
 from .suite import PIVOT_TABLES, catalog, parse_runs, pivot_protocol, protocol
 
 
@@ -490,6 +490,13 @@ def analyze(directory, names):
                 row["hits"] == other["hits"] and row["probes"] == other["probes"],
                 "different original retrieval scores",
             )
+    if "time_unpack" in tables:
+        rows = tables["time_unpack"]
+        extra["unpack_ratio"] = {
+            name: paired_time(rows, "paired_" + name, name)
+            for name in dimensions(specs["time_unpack"])[2]
+            if not name.startswith("paired_")
+        }
     if {"bolt_pg", "bolt_replica"} <= tables.keys():
         extra["bolt_replication"] = replicate_cache(tables, specs)
     if extra:

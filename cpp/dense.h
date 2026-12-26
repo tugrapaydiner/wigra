@@ -70,6 +70,7 @@ public:
     ws = other.ws;
     return true;
   }
+  void paired_unpack(bool on) { codec.paired = on; }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }

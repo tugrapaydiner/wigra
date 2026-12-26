@@ -414,6 +414,19 @@ python -m bench.evidence "$OUT" robustness --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/robustness.json" stream_primary robustness
 ```
 
+### Optional INT4 decoder
+
+Call `cell.paired_unpack(True)` on a rank, matrix or associative cell to
+unpack both four-bit coordinates of each byte together. Odd widths have
+one trailing coordinate. This changes neither the bit layout nor the
+number of floating-point products. The default uses the original loop.
+
+`time_unpack` compares both loops on the same stream in 31 randomized
+rounds, checking both trajectories before recording times. The eight-bit
+and Hamming methods exercise unchanged paths. The supplementary report
+gives paired service ratios and pointwise median intervals. These timings
+are separate from the primary service checks.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

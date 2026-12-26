@@ -76,6 +76,10 @@ template <class T> void common(py::class_<T> &cls) {
     cls.def("share_workspace", &T::share_workspace, "other"_a,
             "Reuse temporary buffers across sequential layers with compatible "
             "shapes.");
+  if constexpr (requires(T &cell) { cell.paired_unpack(true); })
+    cls.def("paired_unpack", &T::paired_unpack, "enable"_a,
+            "Decode two INT4 coordinates per byte. Other precisions are "
+            "unchanged.");
   cls.def_property_readonly("state_bytes", &T::state_bytes)
       .def_property_readonly("workspace_bytes", &T::workspace_bytes)
       .def_property_readonly("config_bytes", &T::config_bytes)

@@ -135,6 +135,12 @@ def catalog():
             "methods": ["wigra4", "fixed4", "wigra8", "fixed8", "hamming1", "sign1"],
         },
     }
+    control = experiments["time_stream"]["args"]
+    methods = ["wigra4", "fixed4", "packet4", "delta4", "fifo4", "wigra8", "hamming1"]
+    experiments["time_unpack"] = {
+        "runner": "timing",
+        "args": {**control, "methods": [*methods, *("paired_" + m for m in methods)]},
+    }
     return experiments
 
 

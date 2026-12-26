@@ -38,6 +38,7 @@ template <typename T> inline size_t bytes(const std::vector<T> &a) {
 // Actual packed storage. Integer rows use one FP32 scale, including zero rows.
 struct Codec {
   int d, bits, stride;
+  bool paired = false;
 
   Codec(int dim, int precision) : d(dim), bits(precision) {
     if (d < 1 || d > 4096)
@@ -121,6 +122,13 @@ struct Codec {
       if (bits == 8) {
         for (int j = 0; j < d; ++j)
           a[j] = (int(source[j]) - 127) * scale;
+      } else if (paired) {
+        for (int i = 0; i < d / 2; ++i) {
+          a[2 * i] = (int(source[i] & 15) - 7) * scale;
+          a[2 * i + 1] = (int(source[i] >> 4) - 7) * scale;
+        }
+        if (d % 2)
+          a[d - 1] = (int(source[d / 2] & 15) - 7) * scale;
       } else {
         for (int j = 0; j < d; ++j)
           a[j] = (int((source[j / 2] >> (4 * (j % 2))) & 15) - 7) * scale;

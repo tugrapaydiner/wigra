@@ -504,6 +504,7 @@ public:
     ws = other.ws;
     return true;
   }
+  void paired_unpack(bool on) { key.paired = value.paired = on; }
   int heads() const { return h; }
   int dim() const { return d; }
   int value_dim() const { return e; }

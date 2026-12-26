@@ -54,7 +54,20 @@ def stream(args):
         [v[i : i + 1] for v in values] for i in range(args.length - steps, args.length)
     ]
     for i, name in sets(args):
-        m = streams.build(name, args.budget, 8, 64)
+        base = name.removeprefix("paired_")
+        m = streams.build(base, args.budget, 8, 64)
+        if name != base:
+            m.paired_unpack(True)
+            if i < 0:
+                ref = streams.build(base, args.budget, 8, 64)
+                actual = m.run(*values, trace=True)
+                expected = ref.run(*values, trace=True)
+                if native_stats([m]) != native_stats([ref]) or any(
+                    not np.array_equal(x, y)
+                    for x, y in zip(actual, expected, strict=True)
+                ):
+                    raise ArithmeticError("different unpacking trajectories")
+                m.reset()
         start = ns()
         m.run(*pre)
         prefill = ns() - start
