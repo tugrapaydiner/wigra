@@ -9,7 +9,15 @@ import numpy as np
 
 from .domain import paper_effects, reading_effects
 from .evidence import FIELDS, dimensions, read, require
-from .inference import assess, intervals, matrix, median_band, paired_time, service
+from .inference import (
+    assess,
+    intervals,
+    loss_reduction,
+    matrix,
+    median_band,
+    paired_time,
+    service,
+)
 from .suite import (
     PIVOT_TABLES,
     allocation_protocol,
@@ -601,6 +609,43 @@ def allocation_effects(tables, specs):
     return {"units": len(x), "family_coverage": 1 - plan["alpha"], "effects": results}
 
 
+def forecast_effects(tables, specs):
+    """Keep every layer and overlapping forecast horizon in its article."""
+    units, layers, methods = dimensions(specs["replay"])
+    require(units == dimensions(specs["forecast"])[0], "unpaired forecast articles")
+    pairs = 2 * (2 + len(layers))
+    alpha, replicates, seed = 0.05, 100000, 235381
+
+    def compare(reference, live):
+        return loss_reduction(reference, live, alpha / (2 * pairs), replicates, seed)
+
+    forecast = [tables["forecast"][i, "", ""] for i in units]
+    effects = {
+        "sensitivity": compare(
+            [r["fixed_sse"] for r in forecast], [r["causal_sse"] for r in forecast]
+        )
+    }
+    replay = tables["replay"]
+
+    def losses(field):
+        return np.array(
+            [[replay[i, j, methods[0]][field] for j in layers] for i in units]
+        )
+
+    reference, live = losses("static"), losses("causal")
+    effects["future"] = compare(reference.sum(1), live.sum(1))
+    for j, layer in enumerate(layers):
+        effects[f"layer_{layer}"] = compare(reference[:, j], live[:, j])
+    return {
+        "units": len(units),
+        "comparisons": pairs,
+        "alpha": alpha,
+        "replicates": replicates,
+        "seed": seed,
+        "effects": effects,
+    }
+
+
 def retention(tables, specs):
     """When do per-request state savings cover the extra shared tables?"""
     result = {}
@@ -714,6 +759,8 @@ def analyze(directory, names):
         extra["allocation"] = allocation_effects(tables, specs)
     if "risk" in tables:
         extra["risk"] = risk_analysis(tables, specs)
+    if {"forecast", "replay"} <= tables.keys():
+        extra["forecast_effects"] = forecast_effects(tables, specs)
     if set(PIVOT_TABLES) <= tables.keys():
         plan2 = pivot_protocol()
         endpoint = plan2["primary"]["pivot_pg"]

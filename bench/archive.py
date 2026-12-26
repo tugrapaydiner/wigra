@@ -70,6 +70,8 @@ def checksum(path):
 def suites(scope):
     if scope == "primary_quality":
         return list(protocol()["primary"])
+    if scope == "primary_and_replay":
+        return [*protocol()["primary"], "forecast", "replay", "pricing", "stability"]
     if scope == "through_pg19":
         return [
             name

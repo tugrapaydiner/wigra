@@ -832,6 +832,44 @@ python -m bench.suite "$DATA" "$OUT" bolt_overwrite
 python -m bench.report "$OUT" overwrite.json bolt_recall bolt_overwrite
 ```
 
+### Forecast accuracy and action quality
+
+A better sensitivity forecast can leave the chosen action unchanged.
+It can also change which head receives a column without improving
+later reads. Compare the forecast with the training mean on dense
+trajectories and compare its selected actions with static pricing on
+the [same incoming states](THEORY.md#one-action-evaluation-after-packing).
+
+For article $i$, let $X_i$ be reference loss and $G_i$ the reduction
+from using live estimates. Two descriptive summaries answer different
+questions. Pooling gives $\sum_i G_i/\sum_i X_i$, weighting articles
+by reference loss. Averaging $G_i/X_i$ weights every article equally.
+Report both for log sensitivity squared error, future read loss summed
+over the three replay layers, and future read loss at each layer. Also
+report the range of pooled estimates obtained by omitting one article.
+
+The [analysis](bench/inference.py) keeps all writes and overlapping
+horizons from one article together. For the pooled reduction, use the
+outer envelope of a paired percentile interval and Fieller's interval.
+The latter inverts a Student test on $G_i-rX_i$ for a proposed reduction
+$r$. With $n$ articles and sample standard deviation $s$, retain
+
+$$
+|\bar G-r\bar X| \le t_{n-1,1-p}\,s(G-rX)/\sqrt{n}.
+$$
+
+If this set is unbounded, report no finite pooled interval. For the
+article mean, combine the paired percentile and Student intervals.
+Use 100,000 bootstrap draws with seed 235381 and $p=0.05/20$ per tail
+across ten estimates. This is an exploratory analysis chosen after
+inspecting the pooled losses. Its approximate 95% family intervals
+cover the specified contrasts under the sampling assumptions and
+do not account for the choice of analysis.
+
+```sh
+python -m bench.report "$OUT" forecast_effects.json forecast replay
+```
+
 ### Sensitivity to head prices
 
 The [stability certificate](THEORY.md#how-a-prediction-error-can-change-the-allocation)

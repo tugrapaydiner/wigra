@@ -64,6 +64,52 @@ def _resample(x, tail, replicates, seed, *, bounded):
     return bands, boot
 
 
+def loss_reduction(control, live, tail, replicates, seed):
+    """Compare a ratio of pooled losses with an equal-weight article mean."""
+    control = np.asarray(control, dtype=float)
+    live = np.asarray(live, dtype=float)
+    require(
+        control.ndim == 1
+        and live.shape == control.shape
+        and np.all(control > 0)
+        and np.all(live >= 0),
+        "relative loss requires positive reference losses",
+    )
+    gain = control - live
+    article = gain / control
+    bands, boot = _resample(
+        np.column_stack((article, gain, control)), tail, replicates, seed, bounded=False
+    )
+    percentile = np.quantile(boot[:, 1] / boot[:, 2], [tail, 1 - tail])
+    pooled = gain.sum() / control.sum()
+    omitted = (gain.sum() - gain) / (control.sum() - control)
+
+    # Fieller inversion about the fitted ratio. Write the trial ratio as
+    # pooled + u and standardize by the mean control loss. The paired t
+    # acceptance set is (1 - Vxx) u^2 + 2 Vxe u - Vee <= 0.
+    n = len(control)
+    x = control / control.mean()
+    e = gain / control.mean() - pooled * x
+    cov = np.cov(x, e) * (t.isf(tail, n - 1) ** 2 / n)
+    a, b, c = 1 - cov[0, 0], cov[0, 1], cov[1, 1]
+    fieller = envelope = None
+    if a > 0:
+        width = math.sqrt(b * b + a * c)
+        fieller = [pooled - (b + width) / a, pooled + (width - b) / a]
+        envelope = [min(fieller[0], percentile[0]), max(fieller[1], percentile[1])]
+    return {
+        "control_sum": float(control.sum()),
+        "pooled": float(pooled),
+        "fieller": fieller,
+        "bootstrap": percentile.tolist(),
+        "pooled_interval": envelope,
+        "omit_one": [float(omitted.min()), float(omitted.max())],
+        "article_mean": float(article.mean()),
+        "article_interval": bands["envelope"][:, 0].tolist(),
+        "articles_improved": int((gain > 0).sum()),
+    }
+
+
 def simulation_range(draws, bands, tail, pairs, threshold):
     """Simultaneous 99% ranges for the limits with infinitely many resamples.
 
