@@ -189,6 +189,24 @@ training inputs, a warm-up round and randomized method order. End-to-end
 latency includes prefill and encoding amortized over a fixed response.
 Measure peak resident memory separately in a new process per method.
 
+### Interpreting memory measurements
+
+The [process measurements](bench/footprint.py) distinguish the sum of
+parameter array sizes from the bytes of distinct underlying storage.
+Bolt's tied embedding and output head share one allocation. Neither
+number estimates how many weight pages are resident. Peak RSS is the
+process high-water mark, including temporary tensors and runtime overhead.
+
+For a fixed checkpoint, let $S$ be the retained bytes for one request and
+$A$ the shared numerical tables for its policy. With $k$ independent
+requests retaining the same amount of state, the storage comparison uses
+$kS+A$. The report gives the first positive integer $k$ for which this
+quantity is strictly below the corresponding dense total. RWKV includes
+token shifts in $S$. Bolt includes local windows and the reserved response.
+Checkpoint weights cancel. This comparison excludes temporary buffers,
+object overhead and allocator effects. It does not predict peak RSS or
+the throughput of batched execution.
+
 ### Statistical analysis
 
 Run the [pairing and budget checks](bench/evidence.py) and compute the

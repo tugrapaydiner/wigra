@@ -48,7 +48,7 @@ FIELDS = {
     "pricing": "split article layer method budget decisions revised triples nonconvex spectral limited menu unrounded forecast_packet forecast_plane forecast_stay hindsight future_plane future_packet future_unanchored future_stay",
     "bolt_eval": "task split seed unit length obs method budget tokens correct matched answers nll_sum choice_nll kl_sum agree global_bytes prefix_bytes retained decode_bytes encode_products read_products ranks bitplanes",
     "timing": "mode threads length budget trial method prefill_ns encode_ns batch_ns state workspace static step_ns",
-    "footprint": "model method length steps weight_arrays payload state workspace static ready_rss prefill_peak carried_rss encoded_peak decoded_rss peak_rss",
+    "footprint": "model method length steps weight_arrays weight_storage payload state workspace static ready_rss prefill_peak carried_rss encoded_peak decoded_rss peak_rss",
 }
 CATEGORICAL = {"method", "split", "engine", "task", "mode", "model", "case"}
 VECTORS = {"retained", "ranks", "bitplanes", "step_ns"}
@@ -433,6 +433,25 @@ def validate(row, runner, opts):
             "invalid timer",
         )
     elif runner == "footprint":
+        if row["model"] == "rwkv":
+            extra = 393216
+            cap = 24 * 32 * 2304
+            full = 24 * 32 * 64 * 64 * 4
+        else:
+            extra = 6279168 + 18432 * row["steps"]
+            cap = 1200 * row["length"]
+            full = 6144 * row["length"]
+        require(
+            row["state"] == row["payload"] + extra and row["static"] >= 0,
+            "inconsistent state components",
+        )
+        require(
+            row["payload"] == full
+            if row["method"] == "dense"
+            else row["payload"] <= cap,
+            "invalid measured payload",
+        )
+        require(0 < row["weight_storage"] <= row["weight_arrays"], "parameter storage")
         require(
             row["model"] == opts["mode"] and 0 < row["payload"] <= row["state"],
             "retained memory",
@@ -480,6 +499,8 @@ def read(directory, name):
                 signature = tuple(
                     row.get(k) for k in ("probes", "hot", "far", "tokens", "total")
                 )
+                if runner == "footprint":
+                    signature += (row["weight_arrays"], row["weight_storage"])
                 if runner == "bolt_eval":
                     signature += (row["decode_bytes"] - row["prefix_bytes"],)
                 require(

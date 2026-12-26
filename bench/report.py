@@ -442,6 +442,40 @@ def stream_replication(rows, spec):
     return result
 
 
+def retention(tables, specs):
+    """When do per-request state savings cover the extra shared tables?"""
+    result = {}
+    for name, rows in tables.items():
+        if specs[name]["runner"] != "footprint":
+            continue
+        mode = specs[name]["args"]["mode"]
+        group = "memory_" + mode
+        if group not in tables:
+            continue
+        dense = tables[group][0, "", "dense"]
+        for (_, _, m), r in rows.items():
+            if m == "dense":
+                continue
+            require(
+                all(
+                    r[k] == dense[k]
+                    for k in ("model", "weight_storage", "length", "steps")
+                ),
+                "incompatible retained state comparisons",
+            )
+            saved = dense["state"] - r["state"]
+            additional = r["static"] - dense["static"]
+            result.setdefault(mode, {})[m] = {
+                "saved_per_request": saved,
+                "extra_shared_bytes": additional,
+                "saved_one_request": saved - additional,
+                "minimum_requests_to_save": max(1, additional // saved + 1)
+                if saved > 0
+                else None,
+            }
+    return result
+
+
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
@@ -484,6 +518,9 @@ def analyze(directory, names):
             ["causal16", "branch16", "branch24"],
         )
     extra = {}
+    retained = retention(tables, specs)
+    if retained:
+        extra["retained_bytes"] = retained
     if "stream_replica" in tables:
         extra["stream_replication"] = stream_replication(
             tables["stream_replica"], specs["stream_replica"]

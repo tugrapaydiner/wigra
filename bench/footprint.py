@@ -51,6 +51,17 @@ def static_bytes(name, basis, svd, n):
     return 0
 
 
+def parameter_bytes(parameters):
+    """Count logical tensors and distinct live CPU storage, including tied weights."""
+    logical = 0
+    unique = {}
+    for x in parameters:
+        logical += x.nbytes
+        storage = x.untyped_storage()
+        unique[storage.data_ptr()] = storage.nbytes()
+    return logical, sum(unique.values())
+
+
 def measure(args, name):
     import torch
 
@@ -70,7 +81,7 @@ def measure(args, name):
             model, tok = load(args.data / BOLT)
             basis, svd = parameters(args, budget)
             sample = next(wiki(args.data, tok, "train", args.length, 1, args.steps))
-            weights = sum(x.nbytes for x in model.parameters())
+            weights, storage = parameter_bytes(model.parameters())
             ready, _ = snapshot()
             dense, probes = prefill(model, sample.prefix)
             _, pre = snapshot()
@@ -102,7 +113,7 @@ def measure(args, name):
             _, doc = streams(
                 args.data, "train", model.tokenizer.encode, args.length + args.steps, 1
             )[0]
-            weights = sum(x.nbytes for x in model.weights.values())
+            weights, storage = parameter_bytes(model.weights.values())
             ready, _ = snapshot()
             model.hidden(doc[: args.length])
             _, pre = snapshot()
@@ -122,6 +133,7 @@ def measure(args, name):
             "length": args.length,
             "steps": args.steps,
             "weight_arrays": weights,
+            "weight_storage": storage,
             "payload": payload,
             "state": state,
             "workspace": workspace,
