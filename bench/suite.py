@@ -11,6 +11,7 @@ from pathlib import Path
 PROTOCOL = Path(__file__).with_name("protocol.json")
 RUNNERS = {
     "streams",
+    "stream_replica",
     "continuation",
     "oracle",
     "risk",
@@ -204,6 +205,14 @@ def catalog():
         "runner": "timing",
         "args": {**control, "methods": [*methods, *("paired_" + m for m in methods)]},
     }
+    experiments["stream_replica"] = {
+        "runner": "stream_replica",
+        "args": {
+            "first": 410641,
+            "count": 64,
+            "methods": ["wigra4", "fixed4", "hamming1", "sign1"],
+        },
+    }
     return experiments
 
 
@@ -212,7 +221,7 @@ def command(spec, data, destination):
     if runner not in RUNNERS:
         raise ValueError("unknown experiment")
     args = [sys.executable, "-m", "bench." + runner]
-    if runner not in ("streams", "oracle", "risk", "robustness"):
+    if runner not in ("streams", "oracle", "risk", "robustness", "stream_replica"):
         args.append(str(data))
     args.append(str(destination))
     for name, value in spec["args"].items():

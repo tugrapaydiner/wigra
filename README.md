@@ -257,6 +257,25 @@ python -m bench.report "$CLEAN" "$CLEAN/step.json" \
   rwkv_primary rwkv_ledger rwkv_pg step_language step_ledger step_pg time_step memory_step
 ```
 
+### Independent stream implementation
+
+The [NumPy replication](bench/stream_replica.py) uses 64 new seeds,
+starting at 410641, on the seven primary workloads. The stream generator,
+scoring targets and budget are shared. The alternative implementation uses
+FP64 arithmetic with INT4 coefficients and FP32 scales in the persistent
+state. It computes the read in the incoming frame, uses a triangular
+system for the second projection pass, solves all two-column eigensystems
+and selects the removal counts by dynamic programming. It also reconstructs
+the two sign caches in newest-first order, comparing signs by inner product
+for the Hamming rule. These are quality checks outside the computation cap.
+
+For each implementation, compare recall with the fixed-width rule and
+both sign caches. Report pointwise 95% intervals for the differences on
+paired seed means, using the primary interval estimators. The archive also
+records agreement of predicted labels and per-head occupancy counts.
+Low-bit rounding can change later actions even when the first few reads
+agree. All these comparisons are descriptive.
+
 ### Independent cache implementation
 
 The [NumPy and SciPy path](bench/bolt_replica.py) recomputes the

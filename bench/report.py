@@ -33,7 +33,19 @@ def summary(rows, runner):
         return {k: rows[0][k] for k in columns if all(r[k] == rows[0][k] for r in rows)}
 
     result = {}
-    if runner == "streams":
+    if runner == "stream_replica":
+        result.update(
+            **keep("state"),
+            probes=sum(r["probes"] for r in rows),
+            recall=float(np.mean([r["hits"] / r["probes"] for r in rows])),
+            alternate_recall=float(
+                np.mean([r["alternate_hits"] / r["probes"] for r in rows])
+            ),
+            label_agreement=ratio(rows, "same_label", "probes"),
+            width_agreement=ratio(rows, "rank_matches", "rank_entries"),
+            mean_squared_difference=ratio(rows, "squared_difference", "probes"),
+        )
+    elif runner == "streams":
         result.update(
             probes=sum(r["probes"] for r in rows),
             recall=float(np.mean([r["hits"] / r["probes"] for r in rows])),
@@ -396,6 +408,40 @@ def fidelity_tradeoff(plan, rows):
     }
 
 
+def stream_replication(rows, spec):
+    """Descriptive comparisons across new seeds and independent readers."""
+    units, cases, methods = dimensions(spec)
+    scores = []
+    for field in ("hits", "alternate_hits"):
+        x = np.array(
+            [
+                [
+                    [rows[u, c, m][field] / rows[u, c, m]["probes"] for m in methods]
+                    for c in cases
+                ]
+                for u in units
+            ]
+        )
+        scores.append(x.mean(1))
+    result = {
+        "units": len(units),
+        "mean_absolute_seed_difference": dict(
+            zip(methods, np.abs(scores[0] - scores[1]).mean(0).tolist(), strict=True)
+        ),
+    }
+    for engine, x in zip(("native", "numpy"), scores, strict=True):
+        delta = x[:, :1] - x[:, 1:]
+        bands = intervals(delta, 0.025, 100000, 12642, bounded=True)
+        result[engine] = {
+            name: {
+                "advantage": float(delta[:, j].mean()),
+                "interval_95": bands["envelope"][:, j].tolist(),
+            }
+            for j, name in enumerate(methods[1:])
+        }
+    return result
+
+
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
@@ -438,6 +484,10 @@ def analyze(directory, names):
             ["causal16", "branch16", "branch24"],
         )
     extra = {}
+    if "stream_replica" in tables:
+        extra["stream_replication"] = stream_replication(
+            tables["stream_replica"], specs["stream_replica"]
+        )
     if "bolt_primary" in tables:
         extra["bolt_nll"] = fidelity_tradeoff(plan, tables["bolt_primary"])
     if "risk" in tables:

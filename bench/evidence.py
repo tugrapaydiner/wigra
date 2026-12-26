@@ -35,6 +35,7 @@ BOLT = {
 # CSV fields retained after removing concurrent-run durations. Each suite
 # fixes its remaining settings in protocol.json.
 FIELDS = {
+    "stream_replica": "seed case method state probes hits alternate_hits same_label rank_entries rank_matches squared_difference",
     "continuation": "split unit mode method length steps full_nll full_correct block_nll single_nll block_kl single_kl layout_kl block_agree single_agree layout_agree block_max single_max",
     "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
@@ -67,7 +68,7 @@ def dimensions(spec):
     runner, opts = spec["runner"], spec["args"]
     methods = opts.get("methods", [opts.get("method", "")])
     strata = [""]
-    if runner in ("streams", "oracle", "risk", "robustness"):
+    if runner in ("streams", "oracle", "risk", "robustness", "stream_replica"):
         units = range(opts["first"], opts["first"] + opts["count"])
         strata = CASES
     elif runner == "timing":
@@ -215,7 +216,26 @@ def validate(row, runner, opts):
     ):
         if k in row and k in opts:
             require(row[k] == opts[k], "mismatched " + k)
-    if runner == "continuation":
+    if runner == "stream_replica":
+        n = row["probes"]
+        a, b = row["hits"], row["alternate_hits"]
+        cache = row["method"] in ("sign1", "hamming1")
+        require(
+            0 < n <= 496 * 8 and 0 <= min(a, b) <= max(a, b) <= n,
+            "invalid replication hits",
+        )
+        require(
+            max(0, a + b - n) <= row["same_label"] <= n - abs(a - b),
+            "invalid label agreement",
+        )
+        require(
+            0 <= row["rank_matches"] <= row["rank_entries"] == 512 * 8
+            and (not cache or row["rank_matches"] == row["rank_entries"])
+            and row["squared_difference"] >= 0
+            and row["state"] == (18336 if cache else 18392),
+            "invalid replica payload or discrepancy",
+        )
+    elif runner == "continuation":
         n = opts["steps"]
         predicted = opts["length"] if opts["mode"] == "rwkv" else 64
         require(
