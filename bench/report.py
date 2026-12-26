@@ -1,0 +1,275 @@
+"""Compute the paired estimates, descriptive breakdowns and service costs."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+from .evidence import dimensions, read, require
+from .inference import assess, intervals, matrix, service
+from .suite import protocol
+
+
+def ratio(rows, num, den):
+    divisor = sum(r[den] for r in rows)
+    return sum(r[num] for r in rows) / divisor if divisor else None
+
+
+def average(rows, k):
+    return float(np.mean([r[k] for r in rows]))
+
+
+def summary(rows, runner):
+    def keep(*columns):
+        return {k: rows[0][k] for k in columns if all(r[k] == rows[0][k] for r in rows)}
+
+    result = {}
+    if runner == "streams":
+        result.update(
+            probes=sum(r["probes"] for r in rows),
+            recall=float(np.mean([r["hits"] / r["probes"] for r in rows])),
+            pooled_recall=ratio(rows, "hits", "probes"),
+            distant_recall=ratio(rows, "far_hits", "far"),
+            hot_recall=ratio(rows, "hot_hits", "hot"),
+            mean_cosine=ratio(rows, "cosine_sum", "probes"),
+            mean_squared_distance=ratio(rows, "error_sum", "probes"),
+            transfers_per_token=ratio(rows, "transfers", "length"),
+            peak_active=max(r["active_max"] for r in rows),
+            **keep("state", "products", "workspace", "static"),
+        )
+    elif runner in ("recurrent", "bolt_eval", "ledger"):
+        result.update(
+            tokens=sum(r["tokens"] for r in rows), top1=ratio(rows, "correct", "tokens")
+        )
+        if runner != "ledger":
+            nll = ratio(rows, "nll_sum", "tokens")
+            result["nll"] = nll
+            if runner == "recurrent" or not rows[0]["answers"]:
+                result["perplexity"] = math.exp(nll)
+        if runner == "recurrent":
+            result.update(
+                late_nll=2 * ratio(rows, "second_half_sum", "tokens"),
+                **keep("products", "workspace", "static"),
+            )
+        if runner != "bolt_eval":
+            result.update(peak_state=max(r["state"] for r in rows), **keep("shifts"))
+        if runner != "recurrent" and rows[0]["answers"]:
+            bits = np.array([[int(b) for b in r["answers"]] for r in rows])
+            result.update(
+                recall=ratio(rows, "matched", "tokens"),
+                by_probe=bits.mean(0).tolist(),
+                choice_nll=ratio(rows, "choice_nll", "tokens"),
+            )
+        if runner == "bolt_eval":
+            result.update(
+                kl=ratio(rows, "kl_sum", "tokens"),
+                agreement=ratio(rows, "agree", "tokens"),
+            )
+            for key in (
+                "global_bytes",
+                "prefix_bytes",
+                "decode_bytes",
+                "encode_products",
+                "read_products",
+            ):
+                if rows[0][key] is not None:
+                    result["mean_" + key] = average(rows, key)
+                    result["max_" + key] = max(r[key] for r in rows)
+            for key in ("retained", "ranks", "bitplanes"):
+                if rows[0][key] is not None and (
+                    key != "ranks" or any(sum(r[key]) for r in rows)
+                ):
+                    result["mean_" + key] = np.mean(
+                        [r[key] for r in rows], axis=0
+                    ).tolist()
+    elif runner == "oracle":
+        result.update(
+            decisions=sum(r["decisions"] for r in rows),
+            transfers=sum(r["transfers"] for r in rows),
+            **{
+                k: sum(r[k] for r in rows)
+                for k in (
+                    "wigra_cost",
+                    "oracle_cost",
+                    "stay_cost",
+                    "wigra_future",
+                    "oracle_future",
+                    "stay_future",
+                )
+            },
+        )
+        valid = [r for r in rows if r["spearman"] is not None]
+        result["mean_spearman"] = average(valid, "spearman") if valid else None
+        result["correlations"] = len(valid)
+    elif runner == "replay":
+        result.update(
+            {
+                k: sum(r[k] for r in rows)
+                for k in (
+                    "decisions",
+                    "transfers",
+                    "changed",
+                    "stay",
+                    "static",
+                    "causal",
+                    "hindsight",
+                )
+            }
+        )
+    elif runner == "forecast":
+        result.update(
+            {
+                k: sum(r[k] for r in rows)
+                for k in ("count", "causal_sse", "fixed_sse", "cross", "prediction_ss")
+            }
+        )
+        result["relative_mse_reduction"] = (
+            1 - result["causal_sse"] / result["fixed_sse"]
+        )
+    return result
+
+
+def timing(rows, method):
+    selected = [r for r in rows.values() if r["method"] == method]
+    steps = np.asarray([r["step_ns"] for r in selected]) * 1e-6
+    result = {
+        "rounds": len(selected),
+        "steps_per_round": steps.shape[1],
+        "median_step_ms": float(np.median(steps)),
+        "p95_step_ms": float(np.quantile(steps, 0.95)),
+        "median_prefill_ms": float(
+            np.median([r["prefill_ns"] for r in selected]) * 1e-6
+        ),
+        "median_encode_ms": float(np.median([r["encode_ns"] for r in selected]) * 1e-6),
+        "max_state": max(r["state"] for r in selected),
+        "workspace": selected[0]["workspace"],
+        "static": selected[0]["static"],
+    }
+    if selected[0]["mode"] != "codec":
+        result["service_ms"] = service(rows, method) * 1e-6
+    if selected[0]["batch_ns"] is not None:
+        n = selected[0]["length"]
+        if selected[0]["mode"] == "affine":
+            n += steps.shape[1]
+        result["median_batch_ms_per_token"] = float(
+            np.median([r["batch_ns"] for r in selected]) * 1e-6 / n
+        )
+    return result
+
+
+def describe(rows, spec):
+    runner = spec["runner"]
+    units, strata, methods = dimensions(spec)
+    if runner == "timing":
+        return {m: timing(rows, m) for m in methods}
+    if runner == "footprint":
+        return {m: rows[0, "", m] for m in methods}
+
+    def group(parts):
+        if methods == [""] or runner == "replay":
+            return summary(
+                [rows[u, s, methods[0]] for u in units for s in parts], runner
+            )
+        return {
+            m: summary([rows[u, s, m] for u in units for s in parts], runner)
+            for m in methods
+        }
+
+    result = {"units": len(units), "overall": group(strata)}
+    if len(strata) > 1:
+        result["strata"] = {str(s): group([s]) for s in strata}
+    return result
+
+
+def replication(plan, tables):
+    # Descriptive, pointwise intervals on fresh books. Compare engines on
+    # exactly the same subset, retaining guards against unpaired results.
+    methods = ["causal16", "branch16", "branch24"]
+    full = plan["suites"]["rwkv_pg"]
+    subset = plan["suites"]["rwkv_replica"]
+    native = tables["rwkv_pg"]
+    numpy = tables["rwkv_replica"]
+    observations = [
+        matrix(native, full, methods, "nll"),
+        matrix(native, subset, methods, "nll"),
+        matrix(numpy, subset, methods, "nll"),
+    ]
+    results = {}
+    for name, y in zip(
+        ("native", "native_subset", "numpy_subset"), observations, strict=True
+    ):
+        diff = y[:, 1:] - y[:, 0:1]
+        ci = intervals(diff, 0.025, 100000, 38172, bounded=False)["envelope"]
+        results[name] = {
+            "units": len(y),
+            "ppl": dict(zip(methods, np.exp(y.mean(0)).tolist(), strict=True)),
+            "nll_advantage": {
+                m: {"mean": float(diff[:, j].mean()), "interval_95": ci[:, j].tolist()}
+                for j, m in enumerate(methods[1:])
+            },
+        }
+    results["mean_absolute_nll_difference"] = dict(
+        zip(
+            methods,
+            np.abs(observations[1] - observations[2]).mean(0).tolist(),
+            strict=True,
+        )
+    )
+    return results
+
+
+def analyze(directory, names):
+    plan = protocol()
+    selected = names or list(plan["suites"])
+    require(
+        len(set(selected)) == len(selected) and set(selected) <= set(plan["suites"]),
+        "unknown or repeated suite",
+    )
+    tables = {name: read(directory, name) for name in selected}
+    result = {
+        "version": plan["version"],
+        "suites": {
+            name: describe(rows, plan["suites"][name]) for name, rows in tables.items()
+        },
+    }
+    primary = {}
+    for name, item in plan["primary"].items():
+        if name in tables:
+            primary[name] = assess(plan, name, tables[name], tables.get(item["timing"]))
+    if primary:
+        result["primary"] = primary
+    if set(primary) == set(plan["primary"]) and all(
+        "service_passes" in v for v in primary.values()
+    ):
+        quality = [v["quality"] for v in primary.values()]
+        result["decision"] = {
+            "quality": "refuted"
+            if "refuted" in quality
+            else "passes"
+            if set(quality) == {"passes"}
+            else "unresolved",
+            "all_service_checks_pass": all(
+                v["service_passes"] for v in primary.values()
+            ),
+        }
+    if {"rwkv_pg", "rwkv_replica"} <= tables.keys():
+        result["replication"] = replication(plan, tables)
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("names", nargs="*")
+    args = parser.parse_args()
+    result = analyze(args.directory, args.names)
+    text = json.dumps(result, indent=2, allow_nan=False) + "\n"
+    with args.out.open("x") as f:
+        f.write(text)
+    for name, data in result.get("primary", {}).items():
+        print(name, data["units"], data["best_control"], data["quality"])
+    if "decision" in result:
+        print(result["decision"])

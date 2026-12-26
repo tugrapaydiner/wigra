@@ -1,0 +1,151 @@
+"""Primary paired contrasts and simultaneous intervals for the frozen study."""
+
+import math
+
+import numpy as np
+from scipy.special import logsumexp
+from scipy.stats import t
+
+from .evidence import dimensions, require
+
+
+def betting_lower(x, tail):
+    """Invert a mixture of fixed nonnegative bets against E[x] <= mu.
+
+    Independent rows, one column per contrast, support [-1, 1]. For each
+    fraction f in (0, 1] the product over rows of 1 + f*(x-mu)/(1+mu)
+    has expectation at most one under the null. The equally weighted
+    mixture is monotone decreasing in mu. Apply Markov's inequality once
+    to that mixture and invert, retaining the conservative endpoint.
+    """
+    require(np.max(np.abs(x)) <= 1 and 0 < tail < 1, "invalid bounded contrast")
+    low, high = -np.ones(x.shape[1]), np.ones(x.shape[1])
+    fractions = np.arange(1, 17)[:, None, None] / 16
+    numer = fractions * (1 + x)
+    target = math.log(16 / tail)
+    with np.errstate(divide="ignore"):
+        for _ in range(50):
+            mu = (low + high) * 0.5
+            log_product = np.log((1 - fractions) + numer / (1 + mu)).sum(axis=1)
+            reject = logsumexp(log_product, axis=0) >= target
+            low = np.where(reject, mu, low)
+            high = np.where(reject, high, mu)
+    return low
+
+
+def intervals(x, tail, replicates, seed, *, bounded):
+    """Return lower and upper confidence limits for each column mean."""
+    require(
+        0 < tail < 0.5 and x.ndim == 2 and np.isfinite(x).all(),
+        "invalid interval inputs",
+    )
+    n, k = x.shape
+    require(n > 1 and replicates * tail >= 20, "too few samples or bootstrap draws")
+    mean = x.mean(0)
+    width = t.isf(tail, n - 1) * x.std(0, ddof=1) / np.sqrt(n)
+    bands = {"t": np.stack((mean - width, mean + width))}
+    # Multinomial weights resample entire units, preserving pairing across
+    # controls and all observations within a unit.
+    boot = np.empty((replicates, k))
+    rng = np.random.default_rng(seed)
+    for start in range(0, replicates, 2048):
+        block = boot[start : start + 2048]
+        weights = rng.multinomial(n, np.full(n, 1 / n), size=len(block))
+        block[:] = weights @ x / n
+    bands["bootstrap"] = np.quantile(boot, [tail, 1 - tail], axis=0, method="linear")
+    if bounded:
+        bands["betting"] = np.stack((betting_lower(x, tail), -betting_lower(-x, tail)))
+    all_limits = np.stack(list(bands.values()))
+    bands["envelope"] = np.stack((all_limits[:, 0].min(0), all_limits[:, 1].max(0)))
+    return bands
+
+
+def score(row, metric):
+    if metric == "recall":
+        return (
+            row["hits"] / row["probes"]
+            if "hits" in row
+            else row["matched"] / row["tokens"]
+        )
+    return row[metric + "_sum"] / row["tokens"]
+
+
+def matrix(rows, spec, methods, metric):
+    units, strata, _ = dimensions(spec)
+    return np.array(
+        [
+            [[score(rows[u, s, m], metric) for m in methods] for s in strata]
+            for u in units
+        ]
+    ).mean(1)
+
+
+def contrasts(values, endpoint):
+    target, controls = values[:, :1], values[:, 1:]
+    metric, margin = endpoint["metric"], endpoint["margin"]
+    if metric == "recall":
+        return target - controls, margin
+    if metric == "nll":
+        return controls - target, -math.log1p(-margin)
+    if metric == "kl":
+        return (1 - margin) * controls - target, 0.0
+    raise ValueError("unsupported metric")
+
+
+def service(rows, method):
+    costs = [
+        (r["prefill_ns"] + r["encode_ns"] + sum(r["step_ns"])) / len(r["step_ns"])
+        for r in rows.values()
+        if r["method"] == method
+    ]
+    return float(np.median(costs))
+
+
+def assess(plan, name, rows, timing=None):
+    endpoint = plan["primary"][name]
+    spec = plan["suites"][name]
+    stats = plan["inference"]
+    controls = endpoint["controls"]
+    target = endpoint["method"]
+    metric = endpoint["metric"]
+    values = matrix(rows, spec, [target, *controls], metric)
+    x, threshold = contrasts(values, endpoint)
+    pairs = sum(len(item["controls"]) for item in plan["primary"].values())
+    tail = stats["alpha"] / (2 * pairs)
+    seed = [stats["seed"], list(plan["primary"]).index(name)]
+    limits = intervals(x, tail, stats["replicates"], seed, bounded=metric == "recall")
+    means = values.mean(0)
+    best = controls[int(np.argmax(means[1:] if metric == "recall" else -means[1:]))]
+    lower, upper = limits["envelope"].min(axis=1)
+    decision = (
+        "passes"
+        if lower > threshold
+        else "refuted"
+        if upper < threshold
+        else "unresolved"
+    )
+    result = {
+        "method": target,
+        "metric": metric,
+        "units": len(x),
+        "mean": float(means[0]),
+        "best_control": best,
+        "threshold": threshold,
+        "minimum_contrast": float(x.mean(0).min()),
+        "minimum_interval": [float(lower), float(upper)],
+        "quality": decision,
+        "controls": {
+            method: {
+                "mean": float(means[j + 1]),
+                "contrast": float(x[:, j].mean()),
+                **{k: v[:, j].tolist() for k, v in limits.items()},
+            }
+            for j, method in enumerate(controls)
+        },
+    }
+    if timing is not None:
+        ratio = service(timing, target) / service(timing, best)
+        result.update(
+            service_ratio=ratio, service_passes=ratio <= stats["max_service_ratio"]
+        )
+    return result

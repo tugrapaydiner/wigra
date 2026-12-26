@@ -179,3 +179,38 @@ peak memory suites on an otherwise idle machine. The timing suites use
 training inputs, a warm-up round and randomized method order. End-to-end
 latency includes prefill and encoding amortized over a fixed response.
 Measure peak resident memory separately in a new process per method.
+
+### Statistical analysis
+
+Run the [pairing and budget checks](bench/evidence.py) and compute the
+[report](bench/report.py) from the raw tables. The optional export writes
+numeric tables with the same observations in canonical order. It removes
+durations from quality evaluations because those jobs may run concurrently.
+
+```sh
+python -m bench.evidence "$OUT" --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/summary.json"
+```
+
+The primary analysis uses one row of paired differences per independent
+unit after averaging its tasks. The [interval code](bench/inference.py)
+uses the same 100,000 bootstrap draws across methods within an endpoint.
+There are 70 two-sided comparisons in one family. Each tail receives
+$0.05/140$. The minimum lower and minimum upper endpoints across controls
+bound the advantage over the strongest control, allowing its identity to
+vary. A positive contrast favors WIGRA. For KL divergence the contrast
+already deducts the 5% margin. For perplexity it is the difference of mean
+negative log likelihoods, compared with $-\log(0.995)$.
+
+For recall, each paired difference $x_i$ lies in $[-1,1]$. Under a null
+mean at most $\mu$, a fixed fraction $f\in[0,1]$ gives the nonnegative
+product $\prod_i(1+f(x_i-\mu)/(1+\mu))$ with expectation at most one
+for independent units. Average these products over the sixteen fractions
+in the protocol and invert Markov's inequality for a lower limit. Apply
+the same argument to $-x_i$ for the upper limit. This protects against
+degenerate bootstrap intervals, including all ties. Use the outer envelope
+of this interval, paired Student intervals and percentile intervals.
+For the two unbounded loss endpoints only the latter two apply and coverage
+is approximate. Inference assumes independent units within an endpoint.
+Repeated measurements on related documents can weaken that assumption.
+Intervals in the replication section are descriptive and pointwise.
