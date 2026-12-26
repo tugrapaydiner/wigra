@@ -26,12 +26,14 @@ v = rng.standard_normal((256, 8, 96), dtype=np.float32)
 q = np.roll(k, 1, axis=0)
 q[0] = 0
 gate = np.ones((256, 8), np.float32)
-state = memory(8, 64, 96, budget=32 * 1024, bits=16)
+state = memory(8, 64, 96, budget=32 * 1024, bits=16, max_products=180_000)
 y, ranks, forecast = state.run(q, k, v, gate, gate, trace=True)
 print(state.state_bytes, state.workspace_bytes, state.config_bytes)
 ```
 
-The budget covers persistent stream state. Workspace and static configuration
+The byte budget covers persistent stream state. The optional
+`max_products` cap covers scalar multiplications and divisions per
+layer and token using the [analytical envelope](wigra/budget.py). Workspace and static configuration
 are reported separately. A call advances one stream by a chunk. Use `reset()`
 between unrelated streams. The default result omits traces. `state.affine(q,
 k, v, decay, left, right)` accepts per-key-channel transitions. Gates for
@@ -74,6 +76,11 @@ Low-bit rounding can cause different trajectories.
 The checkpoint implementation reuses temporary storage across compatible
 layers run in sequence. Each layer retains its own weights and packed state.
 For the stack use `model.workspace_bytes` to count each shared buffer once.
+
+[Counterfactual replay](bench/replay.py) compares the impact of different
+decisions at the same incoming state. Future read vectors are available
+only to the offline scorer. It charges the quantization of each candidate
+and solves an exact hindsight allocation over the same actions.
 
 The optional quota prior multiplies both marginal costs for head $h$ by
 $(r_h^*+0.5)/(r_h+0.5)$, where $r_h^*$ is its fitted quota and $r_h$ its

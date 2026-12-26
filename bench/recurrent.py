@@ -15,10 +15,15 @@ from wigra import matrix, memory, periodic, row_bytes, subspace
 from wigra.rwkv import RWKV7
 
 from .corpus import books, streams
+from .costs import LIMITS, check, recurrent_products
 
 
 def factory(name, budget, stats, quotas=None, engine="native", compact=False):
     heads, dim = 32, 64
+    bound = check(recurrent_products(name, budget, compact), budget, heads)
+    allowance_ops = (
+        heads * LIMITS[budget] if bound is not None and budget in LIMITS else None
+    )
 
     def predictor(i):
         if not name.startswith(("predict", "causal")):
@@ -101,6 +106,7 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
                 else (),
                 anchor=1 if style in ("adaptive", "causal") else 0,
                 forecast=predictor(i),
+                max_products=allowance_ops,
             )
 
         return split
@@ -142,6 +148,7 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             anchor={"anchored": 1, "shrunk": 3}.get(name, 0),
             friction=2 if name == "stable" else 1,
             relative=power,
+            max_products=allowance_ops,
             floor=floor,
         )
 
@@ -217,6 +224,7 @@ def evaluate(args):
         "nll_sum",
         "second_half_sum",
         "state",
+        "products",
         "workspace",
         "static",
         "shifts",
@@ -248,6 +256,9 @@ def evaluate(args):
                         method=name,
                         budget=args.budget,
                         state=state,
+                        products=recurrent_products(name, args.budget, args.compact)
+                        if native
+                        else None,
                         workspace=model.workspace_bytes if native else None,
                         static=sum(x.config_bytes for x in model.memory)
                         if native

@@ -328,3 +328,53 @@ factor slots as the online allocator.
   one bit per coordinate and decodes at levels $\pm0.797885/\sqrt{d}$.
   A nearest-neighbor control ranks these keys by Hamming distance with a population count
   per 64-bit key. It charges the packed value signs as well as the address.
+
+## Arithmetic budgets
+
+For a diagonal-metric plane update, a conservative upper bound on the
+number of scalar multiplications and divisions in a layer is
+
+$$
+P(R)=R(14d_k+8d_v+32)+H(20d_k+20d_v+128).
+$$
+
+Count the product part of a fused multiply-add once. For each incumbent
+the two projection passes use $4d_v$ products. The affine transition and
+read need at most $5d_k+d_v+3$. Two weighted inner products for the plane
+need $4d_k$. Factor decoding and key re-encoding together use at most
+$4d_k+d_v+4$, including the least-squares scale. The remaining per-rank
+allowance covers the scalar eigensolve. Per head there is one innovation,
+one pair rotation, normalization and at most two alternative encodings,
+plus the scalar score modifiers. The head allowance also covers zero writes
+and the implicit delta transition. The budget excludes sorting, indexing,
+additions, special functions, byte movement and the enclosing model.
+Those operations still affect latency.
+
+For a fixed core, replace $d_v$ in $P$ by $d_v-c$. Add per head
+$c(10d_k+8)+3d_k+2d_v$ for core updates, $c(4d_v+2)$ for two compact
+transforms (or $2d_v^2$ for the full frame), and $4d_k+6d_v+48$ if using
+the conditional predictor. The controller picks the largest integer pool
+fitting **both** the byte constraint and this arithmetic bound. It rejects
+infeasible floors. A comparator using LAPACK receives no plane certificate.
+[The accounting code](bench/costs.py) also checks envelopes for direct
+matrices, periodic rounding and bounded attention.
+
+## One-action evaluation after packing
+
+For a saturated pool on a frozen trajectory, compare the selected action
+to keeping the incoming ranks and to allocating with an unmodulated
+training metric. Hold all incoming packets, gates, rotations and offered
+actions fixed. Measure each action's residual error $D_h(a)$, including
+integer re-encoding, against the untruncated residual. Evaluate
+$\sum_h\operatorname{tr}(D_h(a)^\top G_{t,h}D_h(a))$.
+Every later query and transition comes from the common dense trajectory.
+Core errors are excluded since the intervention only changes the residual.
+
+A stronger **hindsight** comparison minimizes those measured costs over
+the same admissible actions. Packing can invalidate the ordering of
+marginals. For each head enumerate its feasible removal counts from zero
+to two, then use the same dynamic program as for static quotas with a
+total equal to the overflow. This gives a lower bound conditional on
+the action menu and exact number of removals. Its use of future reads
+makes it unavailable at inference. It is separate from Proposition 1,
+which is causal and concerns the prescribed metric before packing.

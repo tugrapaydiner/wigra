@@ -115,7 +115,7 @@ class Replica:
             z.nbytes for pair in (self.core, self.x, self.u) for z in pair
         )
 
-    def step(self, q, k, v, decay, left, right, gate=None):
+    def step(self, q, k, v, decay, left, right, gate=None, *, capture=False):
         h, c, m, d = self.h, self.c, self.m, self.d
         r = max(int(self.count.max()), 1)
         occupied = np.arange(r) < self.count[:, None]
@@ -174,6 +174,8 @@ class Replica:
         first = np.where(has_plane, small, cost)
         first[count <= self.floor] = np.inf
         second = np.where(has_plane & (self.count > self.floor), cost, np.inf)
+        if capture:
+            base = np.stack([first, second])
         if self.uses_gate:
             coef, gain, eps = self.forecast
             features = np.column_stack(
@@ -203,14 +205,32 @@ class Replica:
             else np.maximum(0, count - self.fixed)
         )
 
+        coef = axes[rows, best, :, 1]
+        tied = (gram[rows, best, 0, 1] == 0) & (
+            gram[rows, best, 0, 0] == gram[rows, best, 1, 1]
+        )
+        coef[tied] = [1.0, 0.0]
+        if capture:
+            # Snapshot a completed decision before the new factors overwrite
+            # the alternatives. The scorer only receives these snapshots.
+            self.last = {
+                "previous": self.count.copy(),
+                "count": count,
+                "chosen": drop,
+                "base": base,
+                "x": x.copy(),
+                "u": u.copy(),
+                "z": z,
+                "direction": direction,
+                "winner": best,
+                "donate": donate,
+                "axis": coef,
+                "grow": grow,
+            }
         rotate = has_plane & (drop > 0)
         idx = rows[rotate]
         pos = best[rotate]
-        coef = axes[idx, pos, :, 1]
-        tied = (gram[idx, pos, 0, 1] == 0) & (
-            gram[idx, pos, 0, 0] == gram[idx, pos, 1, 1]
-        )
-        coef[tied] = [1.0, 0.0]
+        coef = coef[rotate]
         direction_old = coef[:, :1] * u[idx, pos] + coef[:, 1:] * direction[idx]
         scale = np.maximum(
             1.0e-12, np.linalg.norm(direction_old, axis=1, keepdims=True)

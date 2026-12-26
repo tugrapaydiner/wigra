@@ -1,6 +1,7 @@
 """Streaming CPU interface. Inputs are [time, heads, width] and [time, heads]."""
 
 from ._native import RankMemory
+from .budget import capacity, core_products
 
 
 def row_bytes(width: int, bits: int) -> int:
@@ -26,6 +27,7 @@ def memory(
     metric=None,
     anchor: float = 0,
     friction: float = 1,
+    max_products: int | None = None,
 ) -> RankMemory:
     """Build a streaming recurrence from a persistent state budget in bytes.
 
@@ -34,6 +36,10 @@ def memory(
     no_rotation restricts planes to their axes.
     The relative exponent scales scores by inverse post-write state energy
     raised to this power. Static weights can encode per-head sensitivity.
+
+    max_products bounds layer-wide scalar multiplications and divisions
+    in the plane update, with conservative rounding and transfer costs.
+    SVD and rebase controls require a separate computational allowance.
 
     A positive anchor uses quotas as soft targets. Friction multiplies
     the forecast cost of donating an incumbent rank and must be at least one.
@@ -54,6 +60,10 @@ def memory(
         cap = min(key_dim, value_dim)
     unit = row_bytes(key_dim, bits) + row_bytes(value_dim, bits)
     ranks = min((budget - 4 * heads) // unit, cap * heads)
+    if max_products is not None:
+        if policy in ("rebase", "spectral"):
+            raise ValueError("the plane envelope excludes matrix solvers")
+        ranks = min(ranks, capacity(heads, key_dim, value_dim, max_products))
     obj = RankMemory(
         heads,
         key_dim,
@@ -114,6 +124,7 @@ def subspace(
     residual=True,
     compact=False,
     forecast=None,
+    max_products=None,
     **kwargs,
 ):
     """Retain calibrated value directions and allocate rank in their complement.
@@ -141,9 +152,23 @@ def subspace(
     available = budget - h * core * row_bytes(key_dim, bits)
     if available < 0:
         raise ValueError("insufficient memory for core")
+    if max_products is not None:
+        max_products -= core_products(
+            h, key_dim, e, core, compact=compact, conditioned=forecast is not None
+        )
+        if max_products < 0:
+            raise ValueError("arithmetic budget cannot hold the core")
     cell = None
     if residual:
-        cell = memory(h, key_dim, e - core, budget=available, bits=bits, **kwargs)
+        cell = memory(
+            h,
+            key_dim,
+            e - core,
+            budget=available,
+            bits=bits,
+            max_products=max_products,
+            **kwargs,
+        )
     if compact:
         frame = reflectors(frame, core)
     state = SubspaceMemory(

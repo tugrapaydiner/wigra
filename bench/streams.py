@@ -10,6 +10,8 @@ import numpy as np
 
 from wigra import associative, matrix, memory, periodic, row_bytes
 
+from .costs import LIMITS, check, stream_products
+
 CASES = (
     "random",
     "moving",
@@ -42,13 +44,22 @@ def unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1.0e-12)
 
 
-def generate(case, seed, *, length=512, heads=8, width=64, phase=128, classes=256):
+def generate(
+    case, seed, *, length=512, heads=8, width=64, phase=128, classes=256, noise=0.20
+):
     """Each question addresses an earlier write and uses the latest value.
 
     Only numeric queries, keys, values and gates are supplied to a method.
     The random vocabulary and address indices belong solely to the scorer.
     """
-    if case not in CASES or phase < 64 or length % phase or heads % 4 or width < 32:
+    if (
+        case not in CASES
+        or phase < 64
+        or length % phase
+        or heads % 4
+        or width < 32
+        or not 0 <= noise <= 4
+    ):
         raise ValueError("invalid stream configuration")
     rng = np.random.default_rng([seed, CASES.index(case), 8741])
 
@@ -68,7 +79,7 @@ def generate(case, seed, *, length=512, heads=8, width=64, phase=128, classes=25
             proto = vectors(h, 8)
             key = unit(2 * proto[np.arange(h), rng.integers(8, size=(t, h))] + key)
         for j in range(t):
-            lo = max(0, j - 96)
+            lo = max(0, j - 3 * phase // 4)
             hi = j
             if case == "reversal":
                 start = j // phase * phase
@@ -89,7 +100,7 @@ def generate(case, seed, *, length=512, heads=8, width=64, phase=128, classes=25
                 hot[span, i] = busy
                 if case in ("moving", "bursts"):
                     # The busy group changes without announcements or resets.
-                    n = 80 if busy else 6
+                    n = 5 * phase // 8 if busy else 6
                     if case == "bursts" and not busy:
                         active[span, i] = rng.random(phase) < 0.15
                         active[start, i] = True
@@ -117,7 +128,7 @@ def generate(case, seed, *, length=512, heads=8, width=64, phase=128, classes=25
                         previous[rng.integers(len(previous))] if len(previous) else j
                     )
     columns = np.arange(h)
-    q = unit(key[lookup, columns] + 0.20 * vectors(t, h))
+    q = unit(key[lookup, columns] + noise * vectors(t, h))
     v = word[labels].copy()
     v[~active] = 0
     age = np.arange(t)[:, None] - lookup
@@ -162,6 +173,9 @@ def build(name, budget, heads, width):
         floor=floor,
         cap=min(48, d),
         relative=int(mode == "relative"),
+        max_products=LIMITS[budget] * heads
+        if budget in LIMITS and mode not in ("spectral", "rebase")
+        else None,
     )
 
 
@@ -202,6 +216,8 @@ def evaluate(args):
         "seed",
         "budget",
         "length",
+        "noise",
+        "phase",
         "heads",
         "width",
         "rate",
@@ -216,6 +232,7 @@ def evaluate(args):
         "cosine_sum",
         "error_sum",
         "state",
+        "products",
         "workspace",
         "static",
         "active_max",
@@ -227,12 +244,25 @@ def evaluate(args):
         for seed in range(args.first, args.first + args.count):
             for case in args.cases:
                 task = generate(
-                    case, seed, length=args.length, heads=args.heads, width=args.width
+                    case,
+                    seed,
+                    length=args.length,
+                    heads=args.heads,
+                    width=args.width,
+                    noise=args.noise,
+                    phase=args.phase,
                 )
                 values = task.inputs(args.decay, args.rate)
                 for budget in args.budgets:
                     for name in order.permutation(args.methods):
                         state = build(name, budget, args.heads, args.width)
+                        products = check(
+                            stream_products(
+                                name, budget, args.heads, args.width, state.state_bytes
+                            ),
+                            budget,
+                            args.heads,
+                        )
                         ws = state.workspace_bytes
                         out, occupancy, _ = state.run(*values, trace=True)
                         if name != "dense" and state.state_bytes > budget * args.heads:
@@ -252,6 +282,8 @@ def evaluate(args):
                                 "seed": seed,
                                 "budget": budget,
                                 "length": args.length,
+                                "noise": args.noise,
+                                "phase": args.phase,
                                 "heads": args.heads,
                                 "width": args.width,
                                 "rate": args.rate,
@@ -259,6 +291,7 @@ def evaluate(args):
                                 "method": name,
                                 **score(task, out),
                                 "state": state.state_bytes,
+                                "products": products,
                                 "workspace": ws,
                                 "static": state.config_bytes,
                                 "active_max": int(occupancy.sum(1).max()),
@@ -280,6 +313,8 @@ if __name__ == "__main__":
     p.add_argument("--length", type=int, default=512)
     p.add_argument("--heads", type=int, default=8)
     p.add_argument("--width", type=int, default=64)
+    p.add_argument("--noise", type=float, default=0.20)
+    p.add_argument("--phase", type=int, default=128)
     p.add_argument("--decay", type=float, default=0.985)
     p.add_argument("--rate", type=float, default=1.0)
     evaluate(p.parse_args())
