@@ -1,0 +1,382 @@
+{
+  "version": 1,
+  "implementation": "f42b8eb294dd490e08641d7ebf18ee9525d78e08fa650bb4c80f2ea8f9fd78f6",
+  "sampling": "One paired unit per seed, article, title or book. Equal weight across regimes or tasks within a unit. Use all eligible units unless a fixed count is given. No early stopping or outcome-dependent exclusions.",
+  "accounting": "Apply common ceilings from bench.costs. Report achieved state, static tables, workspace, extra exact state and observed time separately. Dense, spectral, rebase, page and NumPy are quality references outside the matched set.",
+  "inference": {
+    "alpha": 0.05,
+    "replicates": 100000,
+    "seed": 280619,
+    "family": "Bonferroni over every primary endpoint-control pair, two-sided. Envelope of paired t and paired unit percentile bootstrap intervals. For bounded recall also include a mixture betting interval with fractions j/16 for j=1..16, support [-1,1].",
+    "contrast": "Positive favors the target. Recall is target minus control, threshold margin. NLL is control minus target, threshold -log(1-margin) for relative perplexity. KL is (1-margin) times control KL minus target KL, threshold zero.",
+    "decision": "Require every simultaneous lower bound above threshold and all service checks for superiority. Any upper bound below threshold refutes the joint quality target. Otherwise quality is unresolved unless all lower bounds pass. Secondary analyses are descriptive.",
+    "service": "Median across randomized rounds of (prefix time + encode time + total step time) / steps. On the corresponding timing workload require target <= 1.05 times the best quality control by sample mean, ties broken by listed order. Timings are machine-specific engineering checks.",
+    "max_service_ratio": 1.05
+  },
+  "primary": {
+    "stream_primary": {
+      "method": "wigra4",
+      "metric": "recall",
+      "margin": 0.01,
+      "controls": ["delta4", "ia4", "gated4", "pace4", "hebb4", "fixed4", "fixed8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4"],
+      "timing": "time_stream"
+    },
+    "rwkv_primary": {
+      "method": "causal16",
+      "metric": "nll",
+      "margin": 0.005,
+      "controls": ["int4", "pace", "pace64", "core", "shared16", "head16", "weighted16", "branch16", "branch24", "adaptive16", "fixed", "tuned", "plane"],
+      "timing": "time_rwkv"
+    },
+    "rwkv_ledger": {
+      "method": "causal16",
+      "metric": "recall",
+      "margin": 0.01,
+      "controls": ["adaptive16", "branch16", "branch24", "weighted16", "pace", "pace64", "int4", "core", "tuned"],
+      "timing": "time_rwkv"
+    },
+    "bolt_primary": {
+      "method": "guarded",
+      "metric": "kl",
+      "margin": 0.05,
+      "controls": ["quota", "guardstatic", "guardrate", "fixedquota", "localrate", "uniform", "fitted", "rate", "rdkv", "cobra", "kivi32", "kivi64", "turbo3", "center3", "sink3", "turbo3sink", "snap", "sinks", "attention", "fixed"],
+      "timing": "time_bolt"
+    },
+    "bolt_recall": {
+      "method": "guarded",
+      "metric": "recall",
+      "margin": 0.01,
+      "controls": ["quota", "guardstatic", "guardrate", "fixedquota", "localrate", "rdkv", "cobra", "kivi32", "turbo3sink", "sink3", "snap", "sinks"],
+      "timing": "time_bolt"
+    }
+  },
+  "suites": {
+    "stream_primary": {
+      "runner": "streams",
+      "args": {
+        "first": 130003,
+        "count": 192,
+        "budgets": [2304],
+        "length": 512,
+        "heads": 8,
+        "width": 64,
+        "phase": 128,
+        "noise": 0.2,
+        "rate": 1,
+        "decay": 0.985,
+        "methods": ["dense", "delta4", "ia4", "gated4", "pace4", "hebb4", "wigra4", "fixed4", "write4", "axis4", "free4", "relative4", "wigra8", "fixed8", "spectral8", "rebase8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4"]
+      }
+    },
+    "stream_small": {
+      "runner": "streams",
+      "args": {
+        "first": 130003,
+        "count": 64,
+        "budgets": [1152],
+        "length": 512,
+        "heads": 8,
+        "width": 64,
+        "phase": 128,
+        "noise": 0.2,
+        "rate": 1,
+        "decay": 0.985,
+        "methods": ["dense", "delta4", "ia4", "gated4", "hebb4", "wigra4", "fixed4", "write4", "axis4", "free4", "relative4", "wigra8", "fixed8", "spectral8", "rebase8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4"]
+      }
+    },
+    "stream_large": {
+      "runner": "streams",
+      "args": {
+        "first": 130003,
+        "count": 64,
+        "budgets": [4352],
+        "length": 512,
+        "heads": 8,
+        "width": 64,
+        "phase": 128,
+        "noise": 0.2,
+        "rate": 1,
+        "decay": 0.985,
+        "methods": ["dense", "delta4", "ia4", "gated4", "pace4", "hebb4", "wigra4", "fixed4", "write4", "axis4", "free4", "relative4", "wigra8", "fixed8", "spectral8", "rebase8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4", "delta8", "ia8", "gated8", "pace8"]
+      }
+    },
+    "stream_noisy": {
+      "runner": "streams",
+      "args": {
+        "first": 175187,
+        "count": 64,
+        "budgets": [2304],
+        "length": 1024,
+        "heads": 8,
+        "width": 64,
+        "phase": 256,
+        "noise": 0.85,
+        "rate": 1,
+        "decay": 0.985,
+        "methods": ["dense", "delta4", "ia4", "gated4", "pace4", "hebb4", "wigra4", "fixed4", "write4", "axis4", "free4", "relative4", "wigra8", "fixed8", "spectral8", "rebase8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4"]
+      }
+    },
+    "oracle": {
+      "runner": "oracle",
+      "args": {
+        "first": 130003,
+        "count": 64
+      }
+    },
+    "rwkv_primary": {
+      "runner": "recurrent",
+      "args": {
+        "split": "test",
+        "engine": "native",
+        "threads": 2,
+        "compact": true,
+        "budget": 2304,
+        "length": 512,
+        "methods": ["dense", "causal16", "int4", "pace", "pace64", "core", "shared16", "head16", "weighted16", "branch16", "branch24", "adaptive16", "fixed", "tuned", "plane", "hybrid16", "causal24", "adaptive24", "predict16", "anchored", "wigra", "unweighted", "axis", "write", "rebase", "rebase_tuned", "spectral"]
+      }
+    },
+    "rwkv_ledger": {
+      "runner": "ledger",
+      "args": {
+        "split": "test",
+        "threads": 2,
+        "budget": 2304,
+        "length": 512,
+        "seed": 58341,
+        "methods": ["dense", "causal16", "adaptive16", "branch16", "branch24", "weighted16", "pace", "pace64", "int4", "core", "tuned"]
+      }
+    },
+    "forecast": {
+      "runner": "forecast",
+      "args": {
+        "split": "test",
+        "threads": 2
+      }
+    },
+    "replay": {
+      "runner": "replay",
+      "args": {
+        "split": "test",
+        "threads": 2,
+        "budget": 2304,
+        "method": "causal16"
+      }
+    },
+    "rwkv_small": {
+      "runner": "recurrent",
+      "args": {
+        "split": "test",
+        "engine": "native",
+        "threads": 2,
+        "compact": true,
+        "budget": 1152,
+        "length": 512,
+        "count": 24,
+        "methods": ["dense", "causal8", "adaptive8", "branch8", "weighted8", "hybrid8", "predict8", "shared8", "head8", "core", "tuned", "anchored", "wigra", "fixed", "rebase"]
+      }
+    },
+    "rwkv_large": {
+      "runner": "recurrent",
+      "args": {
+        "split": "test",
+        "engine": "native",
+        "threads": 2,
+        "compact": true,
+        "budget": 4352,
+        "length": 512,
+        "count": 24,
+        "methods": ["dense", "causal24", "adaptive24", "branch24", "weighted24", "causal16", "branch16", "int4", "int8", "aligned8", "pace", "pace64", "core", "tuned", "anchored", "wigra", "fixed", "rebase"]
+      }
+    },
+    "rwkv_pg": {
+      "runner": "recurrent",
+      "args": {
+        "split": "pg",
+        "engine": "native",
+        "threads": 2,
+        "compact": true,
+        "budget": 2304,
+        "length": 512,
+        "methods": ["dense", "causal16", "adaptive16", "branch16", "branch24", "weighted16", "pace"]
+      }
+    },
+    "rwkv_replica": {
+      "runner": "recurrent",
+      "args": {
+        "split": "pg",
+        "engine": "numpy",
+        "threads": 2,
+        "compact": true,
+        "budget": 2304,
+        "length": 512,
+        "count": 48,
+        "methods": ["causal16", "branch16", "branch24"]
+      }
+    },
+    "bolt_primary": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["wiki"],
+        "split": "test",
+        "threads": 2,
+        "bits": 3.125,
+        "length": 1024,
+        "tail": 64,
+        "seed": 1729,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "directquota", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "uniform", "fitted", "rate", "rdkv", "cobra", "kivi32", "kivi64", "turbo3", "center3", "sink3", "turbo3sink", "snap", "sinks", "attention", "fixed", "guided", "direction", "observed", "nosinks", "page", "wigra", "mass", "energy"]
+      }
+    },
+    "bolt_recall": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["records", "overwrite"],
+        "split": "test",
+        "threads": 2,
+        "bits": 3.125,
+        "length": 2048,
+        "tail": 64,
+        "seed": 17597,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "rdkv", "cobra", "kivi32", "turbo3sink", "sink3", "snap", "sinks"]
+      }
+    },
+    "bolt_squad": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["squad"],
+        "split": "test",
+        "threads": 2,
+        "bits": 3.125,
+        "length": 1024,
+        "tail": 64,
+        "seed": 74819,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "rdkv", "cobra", "kivi32", "turbo3sink", "sink3", "snap", "sinks"]
+      }
+    },
+    "bolt_small": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["wiki"],
+        "split": "test",
+        "threads": 2,
+        "bits": 2.5,
+        "length": 1024,
+        "tail": 64,
+        "seed": 1729,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "fitted", "rate", "rdkv", "cobra", "kivi64", "turbo2", "center2", "sink2", "snap", "sinks"]
+      }
+    },
+    "bolt_pg": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["pg"],
+        "split": "test",
+        "threads": 2,
+        "bits": 3.125,
+        "length": 1024,
+        "tail": 64,
+        "seed": 1729,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "quota", "directquota", "guardstatic", "guardrate", "fixedquota", "localrate", "rdkv", "cobra", "kivi32", "turbo3sink", "sink3", "snap"]
+      }
+    },
+    "bolt_long": {
+      "runner": "bolt_eval",
+      "args": {
+        "tasks": ["records", "overwrite"],
+        "split": "test",
+        "threads": 2,
+        "bits": 3.125,
+        "length": 4096,
+        "tail": 64,
+        "seed": 95111,
+        "obs": 16,
+        "methods": ["guarded", "directguard", "quota", "guardstatic", "guardrate", "rdkv", "cobra", "kivi32", "sink3", "snap"]
+      }
+    },
+    "time_stream": {
+      "runner": "timing",
+      "args": {
+        "mode": "stream",
+        "threads": 1,
+        "rounds": 31,
+        "length": 512,
+        "steps": 128,
+        "seed": 3851,
+        "methods": ["dense", "wigra4", "delta4", "ia4", "gated4", "pace4", "hebb4", "fixed4", "fixed8", "map1", "map2", "sign1", "hamming1", "heavy2", "pool2", "tova2", "fifo4", "sink4", "axis4", "write4"]
+      }
+    },
+    "time_affine": {
+      "runner": "timing",
+      "args": {
+        "mode": "affine",
+        "threads": 1,
+        "rounds": 11,
+        "length": 128,
+        "steps": 32,
+        "seed": 3851,
+        "compact": true,
+        "methods": ["dense", "causal16", "int4", "pace", "pace64", "core", "shared16", "head16", "weighted16", "branch16", "branch24", "adaptive16", "fixed", "tuned", "plane", "anchored", "wigra"]
+      }
+    },
+    "time_rwkv": {
+      "runner": "timing",
+      "args": {
+        "mode": "rwkv",
+        "threads": 4,
+        "rounds": 11,
+        "length": 512,
+        "steps": 24,
+        "seed": 3851,
+        "compact": true,
+        "methods": ["dense", "causal16", "int4", "pace", "pace64", "core", "shared16", "head16", "weighted16", "branch16", "branch24", "adaptive16", "fixed", "tuned", "plane", "anchored", "wigra"]
+      }
+    },
+    "time_codec": {
+      "runner": "timing",
+      "args": {
+        "mode": "codec",
+        "threads": 1,
+        "rounds": 9,
+        "length": 1024,
+        "steps": 32,
+        "seed": 3851,
+        "methods": ["dense", "guarded", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "uniform", "fitted", "rate", "rdkv", "cobra", "kivi32", "kivi64", "turbo3", "center3", "sink3", "turbo3sink", "snap", "sinks", "attention", "fixed"]
+      }
+    },
+    "time_bolt": {
+      "runner": "timing",
+      "args": {
+        "mode": "bolt",
+        "threads": 4,
+        "rounds": 11,
+        "length": 1024,
+        "steps": 24,
+        "seed": 3851,
+        "methods": ["dense", "guarded", "directguard", "directquota", "quota", "guardstatic", "guardrate", "fixedquota", "localrate", "uniform", "fitted", "rate", "rdkv", "cobra", "kivi32", "kivi64", "turbo3", "center3", "sink3", "turbo3sink", "snap", "sinks", "attention", "fixed"]
+      }
+    },
+    "memory_rwkv": {
+      "runner": "footprint",
+      "args": {
+        "mode": "rwkv",
+        "length": 512,
+        "threads": 4,
+        "steps": 24,
+        "methods": ["dense", "causal16", "adaptive16", "branch16", "branch24", "weighted16", "pace", "int4", "fixed"]
+      }
+    },
+    "memory_bolt": {
+      "runner": "footprint",
+      "args": {
+        "mode": "bolt",
+        "length": 1024,
+        "threads": 4,
+        "steps": 24,
+        "methods": ["dense", "guarded", "directguard", "quota", "guardstatic", "guardrate", "fixedquota", "rdkv", "cobra", "kivi32", "turbo3sink", "sink3", "snap"]
+      }
+    }
+  }
+}

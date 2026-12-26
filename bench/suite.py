@@ -1,0 +1,77 @@
+"""Run frozen experiments from the repository root, one process at a time."""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+PROTOCOL = Path(__file__).with_name("protocol.json")
+RUNNERS = {
+    "streams",
+    "oracle",
+    "recurrent",
+    "forecast",
+    "replay",
+    "ledger",
+    "bolt_eval",
+    "timing",
+    "footprint",
+}
+
+
+def protocol():
+    return json.loads(PROTOCOL.read_text())
+
+
+def command(spec, data, destination):
+    runner = spec["runner"]
+    if runner not in RUNNERS:
+        raise ValueError("unknown experiment")
+    args = [sys.executable, "-m", "bench." + runner]
+    if runner not in ("streams", "oracle"):
+        args.append(str(data))
+    args.append(str(destination))
+    for name, value in spec["args"].items():
+        if value is False:
+            continue
+        args.append("--" + name.replace("_", "-"))
+        if value is not True:
+            args.extend(map(str, value if isinstance(value, list) else [value]))
+    return args
+
+
+def run(data, output, selected, show):
+    config = protocol()["suites"]
+    names = selected or list(config)
+    if len(names) != len(set(names)) or not set(names) <= set(config):
+        raise ValueError("choose distinct suite names from the protocol")
+    env = dict(
+        os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1"
+    )
+    for name in names:
+        destination = output / f"{name}.csv"
+        cmd = command(config[name], data, destination)
+        print(shlex.join(cmd), flush=True)
+        if show:
+            continue
+        output.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            raise FileExistsError(destination)
+        subprocess.run(cmd, check=True, env=env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("data", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "names", nargs="*", help="default: all suites in protocol order"
+    )
+    parser.add_argument(
+        "--show", action="store_true", help="print commands without running them"
+    )
+    args = parser.parse_args()
+    run(args.data, args.output, args.names, args.show)

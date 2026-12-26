@@ -125,11 +125,11 @@ python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.
 python -m pip install -r bench/requirements.txt
 WIGRA_NATIVE=1 python -m pip install -e . --no-build-isolation
 python -m bench.assets "$DATA" rwkv wiki
-python -m bench.calibrate "$DATA" "$DATA/calibration.npz"
-python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas.npz"
-python -m bench.forecast "$DATA" "$DATA/forecast.npz"
+python -m bench.calibrate "$DATA" "$DATA/calibration.npz" --threads 2
+python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas.npz" --threads 2
+python -m bench.forecast "$DATA" "$DATA/forecast.npz" --threads 2
 python -m bench.quota "$DATA" "$DATA/calibration.npz" "$DATA/quotas-16-compact.npz" \
-  --compact --core 16
+  --compact --core 16 --threads 2
 python -m bench.recurrent "$DATA" "$DATA/scores.csv" --split validation \
   --length 512 --budget 2304 --compact \
   --methods dense fixed tuned anchored weighted16 branch16 adaptive16 causal16
@@ -150,3 +150,32 @@ python -m bench.bolt_eval "$DATA" "$DATA/bolt.csv" --split validation \
 
 Compare results by article and method. Numerical results can depend on CPU
 vector instructions and library versions.
+
+### Evaluation protocol
+
+[The protocol](bench/protocol.json) specifies the primary comparisons,
+practical margins, multiplicity correction, resource checks, replication
+and sensitivity analyses. The sampling unit is an entire seed, article,
+title or book. Scores for different queries from that unit stay together.
+For recurrence and cache compression, state and compute are upper bounds.
+The dense model and decomposition-based quality references can exceed them.
+
+To reproduce the full study, use two threads for every fitting command
+above and add the other two compact core widths. Use separate directories
+for inputs and output tables.
+
+```sh
+python -m bench.assets "$DATA" pg
+for core in 8 24; do
+  python -m bench.quota "$DATA" "$DATA/calibration.npz" \
+    "$DATA/quotas-$core-compact.npz" --compact --core "$core" --threads 2
+done
+python -m bench.suite "$DATA" "$OUT" --show
+python -m bench.suite "$DATA" "$OUT"
+```
+
+Pass specific suite names after `"$OUT"` for a subset. Run timing and
+peak memory suites on an otherwise idle machine. The timing suites use
+training inputs, a warm-up round and randomized method order. End-to-end
+latency includes prefill and encoding amortized over a fixed response.
+Measure peak resident memory separately in a new process per method.
