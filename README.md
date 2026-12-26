@@ -642,6 +642,29 @@ hold the inputs fixed and cannot attribute a downstream loss change
 to a single layer. The four conditions share one native score per
 book and policy.
 
+In the [288 measurements](results/numerics), the two live-price
+implementations disagree on 8 of 589,824 head counts when both start
+each step with identical packets. With separate histories the count
+rises to 209,913. Keeping only the NumPy residual reproduces most of
+the discrepancy.
+
+| NumPy history | Unequal ranks, live | Read error, live | Read error, fixed |
+| --- | ---: | ---: | ---: |
+| Neither | 8 | 0.000000217 | 0.000000216 |
+| Core | 10 | 0.000409 | 0.000307 |
+| Residual | 209,571 | 1.37686 | 0.02055 |
+| Both | 209,913 | 1.37686 | 0.02055 |
+
+The pooled live-price error is dominated by one failure. With both
+components carried forward, layer 19 of book index 9 contributes
+99.983% of the summed squared read error. The median of the 12
+per-book relative errors is 0.01863. As a post hoc sensitivity check,
+omitting that book gives 0.01811 pooled over the other 11. All books
+remain in the release. Fixed quotas agree by construction.
+
+Verify the archived rows, native references and pooled estimates with
+`python -m bench.carry_report results/numerics`.
+
 After generating the two PG-19 reference tables, run
 
 ```sh
