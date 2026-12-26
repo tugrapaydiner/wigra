@@ -9,14 +9,19 @@ fixed number of factor columns using those estimates.
 The local spectral oracle measures the cost of a rank decision on the same
 incoming state. Its bound does not imply a recall or throughput advantage.
 
-## Primary quality results
+## Quality results
 
-**The joint superiority hypothesis was refuted.** Sign lookup beat WIGRA
-on the streams. On RWKV-7 the upper confidence limit ruled out the
-planned 0.5% perplexity reduction over the strongest control. Three
-other endpoints remain unresolved.
+**The joint superiority hypothesis was refuted.** Explicit sign lookup
+beat WIGRA on the primary streams. In RWKV-7 the leading control used
+the same transfers without live sensitivity prediction. The simultaneous
+upper limit ruled out the proposed 0.5% perplexity reduction.
 
-| Endpoint | WIGRA | Leading control | Effect [95% family interval] | Decision |
+The [primary plan](bench/protocol.json) fixes five endpoints and 70
+paired contrasts. Each row uses the best observed eligible control.
+The interval bounds the advantage over the strongest control, allowing
+its identity to vary. Higher effects favor WIGRA.
+
+| Primary endpoint | WIGRA | Leading control | Effect [95% family interval] | Decision |
 | --- | ---: | ---: | ---: | --- |
 | [Stream recall](results/stream_primary.csv) | 65.87% | `hamming1` 99.79% | −33.91 [−37.24, −27.17] | Refuted |
 | [RWKV perplexity](results/rwkv_primary.csv) | 9.4310 | `adaptive16` 9.4368 | +0.061 [−0.279, 0.401] | Refuted |
@@ -24,13 +29,29 @@ other endpoints remain unresolved.
 | [Bolt KL](results/bolt_primary.csv) | 0.005695 | `guardrate` 0.005783 | −0.202 [−23.398, 0.258] | Unresolved |
 | [Bolt record recall](results/bolt_recall.csv) | 60.31% | `kivi32` 66.88% | −6.56 [−27.52, 17.19] | Unresolved |
 
-The [fixed protocol](bench/protocol.json) specifies 70 paired contrasts.
-Each row identifies the best observed eligible control. The interval
-allows the strongest control to vary. Positive effects favor WIGRA.
-Recall effects use percentage points with a one-point target. Perplexity
-uses relative percent reduction. KL scores use nats per token. The KL
-effect uses millinats after deducting the 5% target. Coverage for
-unbounded losses is approximate.
+Recall effects are percentage points with a one-point target.
+Perplexity effects are relative percent reductions with a 0.5% target.
+KL scores are in nats per token. KL effects are in millinats after
+deducting the 5% target, so a positive lower limit would clear it.
+Coverage for unbounded losses is approximate.
+
+**What transfer achieves.** On [1,536 fresh paired seeds](results/load_replication.csv),
+four-bit WIGRA gained +3.29 [2.70, 3.84] percentage points
+over fixed rank under uneven load and −0.15 [−0.72, 0.42] under
+balanced load. The interaction was +3.44 [2.28, 4.57]. The
+uneven gain over a moving write-energy policy was −0.22 [−0.79, 0.35].
+These 99% simultaneous intervals support moving capacity selectively
+and rule out a one-point gain from the admission score in that setting.
+The choice of read rule also matters. In a separate [stress test](results/robustness.csv)
+at radius 0.2, Hamming accuracy went from 99.79% under random perturbations to 1.54% surviving a targeted perturbation.
+Survival under one attack is an upper bound on worst-case accuracy.
+
+In [4,096-token record lookup](results/bolt_long.csv), `guarded`
+answered 108 of 108 single writes and 28 of 108 replacements correctly
+among 26 letters. Dense attention scored 108 and 26. Full-vocabulary
+argmax takes the first token ID in a tie. Choice scoring takes the first
+letter alphabetically. Replaying the three rows where the full count
+exceeded the restricted count confirmed exact ties in all three.
 
 ### What the forecast changed
 
@@ -56,11 +77,64 @@ gives 0.492% of the summed nominal optimum.
 Many choices can change at small cost. This sensitivity calculation gives
 no bound on actual forecast errors.
 
-The [nine tables](results) contain 40,196 observations. The
-[summary](results/summary.json) gives every paired comparison.
-`python -m bench.archive results` checks the [manifest](results/manifest.json)
-and recomputes the statistics. This release covers quality and forecast
-replay. The separate service-time checks are pending.
+In a [WikiText follow-up](results/pivot_ledger.csv), increasing the
+search to eight rotations and refitting the quotas raised RWKV-7
+code recall from 733 to 804 of 960. The pointwise 95% interval for
+the increase was [−1.92, 15.61] percentage points. Fixed ranks with the same
+search recovered 806 codes. These scores leave the role of live
+pricing unresolved.
+
+### Follow-ups on held-out books
+
+Each follow-up uses the same 100 PG-19 books, scored after fixing its
+own plan. The RWKV-7 variant permits eight rotations per write. The
+Bolt variant refines integer codes using token sensitivity.
+
+| Follow-up | WIGRA | Leading control | Effect [99% family interval] | Decision |
+| --- | ---: | ---: | ---: | --- |
+| [RWKV perplexity](results/pivot_pg.csv) | 14.8984 | `adaptive16x8` 14.9059 | +0.051 [−0.144, 0.245] | Refuted |
+| [Bolt KL](results/shape_pg.csv) | 0.008009 | `shapequota` 0.007497 | −0.887 [−3.452, 0.810] | Unresolved |
+
+The same Bolt family also tests a decrease in next-token loss from
+switching from `guarded` to `kivi64`. The estimate in millinats per
+token is +28.032 [−26.049, 81.868] against a zero margin. The separate families do not
+have a pooled confidence guarantee.
+
+The [allocation analysis](#which-intervention-accounts-for-the-gain)
+measures how much the live forecast added after moving capacity was
+already allowed. Reductions are in millinats per token. The intervals
+belong to a separate 99% family of ten book comparisons.
+
+| Loss | Full change | Forecast alone |
+| --- | ---: | ---: |
+| [RWKV-7 NLL](results/rwkv_pg.csv) | +5.051 [1.614, 8.487] | +1.014 [−1.336, 3.364] |
+| [Bolt KL](results/bolt_pg.csv) | +0.601 [−2.270, 3.283] | −0.596 [−2.437, 1.000] |
+
+The full change starts from `weighted16` or `fixedquota` and ends at
+`causal16` or `guarded`. The last step alone starts from `adaptive16`
+or `guardrate`. Effects depend on the order of the changes.
+
+On RWKV-7, permitting transfers from fitted fixed widths reduced
+perplexity by 0.387% [0.097, 0.677].
+Adding the live forecast gave a further estimated 0.101%
+[−0.134, 0.336]. For both
+models the direct comparison between the earlier changes together
+and the forecast remains unresolved.
+
+In the [NumPy replay](results/pivot_replica.csv) of 12 books, the
+eight-rotation policy lost 34.42 millinats per token against its fixed-rank
+control. The [native implementation](results/pivot_pg.csv) lost
+0.77 on those books. The sizes of these effects did not replicate.
+On 32 books the [Bolt implementations](results/bolt_replica.csv)
+matched all rank and bit totals. Their KL scores still differed.
+
+The [archive](results) contains 114,610 observations in 45 tables,
+a [recomputed summary](results/summary.json) and [input revisions,
+measurement sources and digests](results/manifest.json). Run
+`python -m bench.archive results` after installing the benchmark
+dependencies. The independent implementations share inputs and
+hardware. External replication remains open. Scientific-paper and
+service-cost measurements are separate from this release.
 
 ## CPU inference
 
