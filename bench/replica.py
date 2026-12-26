@@ -64,7 +64,9 @@ class Replica:
         compact=False,
         forecast=None,
         pivots=1,
+        ordered=False,
     ):
+        self.ordered = ordered
         self.pivots = pivots
         self.frame = frame.astype(np.float64)
         if compact:
@@ -168,8 +170,40 @@ class Replica:
         u[touched] /= norm
         return x, u, residual, np.where(occupied, diagonal, np.inf)
 
+    def project(self, u, tail):
+        """Return coefficients and the unrepresented part of the new value.
+
+        The original NumPy replay forms both projections simultaneously
+        within each pass. The ordered variant follows the native second
+        pass, which uses the latest residual for each direction.
+        """
+        p = (u @ tail[:, :, None])[..., 0]
+        residual = tail - (p[:, None, :] @ u)[:, 0]
+        if self.ordered:
+            for j in range(u.shape[1]):
+                axis = u[:, j]
+                increment = np.einsum("ij,ij->i", axis, residual)
+                p[:, j] += increment
+                residual -= axis * increment[:, None]
+        else:
+            update = (u @ residual[:, :, None])[..., 0]
+            residual -= (update[:, None, :] @ u)[:, 0]
+            p += update
+        return p, residual
+
     def step(
-        self, q, k, v, decay, left, right, gate=None, *, capture=False, workspace=None
+        self,
+        q,
+        k,
+        v,
+        decay,
+        left,
+        right,
+        gate=None,
+        *,
+        capture=False,
+        workspace=None,
+        observe=None,
     ):
         if capture and self.pivots > 1:
             raise ValueError("one-action replay requires a single pivot")
@@ -205,11 +239,10 @@ class Replica:
 
         core = apply(decode(self.core), vec[:, :c])
         self.core = encode(core)
-        p = (u @ tail[:, :, None])[..., 0]
-        residual = tail - (p[:, None, :] @ u)[:, 0]
-        update = (u @ residual[:, :, None])[..., 0]
-        residual -= (update[:, None, :] @ u)[:, 0]
-        x = apply(x, p + update)
+        coeff, residual = self.project(u, tail)
+        if observe is not None:
+            observe(u, tail, coeff, residual)
+        x = apply(x, coeff)
         a = (core @ q[:, :, None])[..., 0]
         b = (q[:, None, :] @ x.swapaxes(1, 2) @ u)[:, 0] + (q * k).sum(
             1, keepdims=True

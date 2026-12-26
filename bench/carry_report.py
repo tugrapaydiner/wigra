@@ -151,8 +151,24 @@ def verify(directory, books, data=None, *, history=False):
     compare(manifest, records(directory, books), "manifest")
     if history:
         root = Path(__file__).resolve().parents[1]
+        # Compare with the source that accompanied the published table.
+        # The optional ordered projection was added after this replay.
+        path = "results/numerics/manifest.json"
+        release = subprocess.check_output(
+            ["git", "log", "-1", "--diff-filter=A", "--format=%H", "HEAD", "--", path],
+            cwd=root,
+            text=True,
+        ).strip()
+        require(re.fullmatch("[0-9a-f]{64}", release), "missing release")
+        archived = subprocess.check_output(
+            ["git", "show", release + ":" + path], cwd=root
+        )
+        require(
+            archived == (directory / "manifest.json").read_bytes(),
+            "different published manifest",
+        )
         subprocess.run(
-            ["git", "merge-base", "--is-ancestor", revision, "HEAD"],
+            ["git", "merge-base", "--is-ancestor", revision, release],
             cwd=root,
             check=True,
         )
@@ -172,7 +188,7 @@ def verify(directory, books, data=None, *, history=False):
                 "--exit-code",
                 "--quiet",
                 revision,
-                "HEAD",
+                release,
                 "--",
                 *sources,
                 "bench/carry.py",

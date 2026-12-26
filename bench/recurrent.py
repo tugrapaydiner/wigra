@@ -32,7 +32,7 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             return None
         return stats["coef"][i], stats["gain"][i], stats["eps"]
 
-    if engine == "numpy":
+    if engine in ("numpy", "numpy_ordered"):
         from .replica import Replica
 
         group = re.fullmatch(
@@ -53,6 +53,7 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             pivots=pivots,
             forecast=predictor(i),
             compact=compact,
+            ordered=engine == "numpy_ordered",
         )
     if name in ("step4", "dual4"):
         from wigra._dual import DualAxis
@@ -318,7 +319,9 @@ if __name__ == "__main__":
         choices=["train", "validation", "test", "pg", "papers", "papers-validation"],
         default="validation",
     )
-    p.add_argument("--engine", choices=["native", "numpy"], default="native")
+    p.add_argument(
+        "--engine", choices=["native", "numpy", "numpy_ordered"], default="native"
+    )
     p.add_argument("--compact", action="store_true")
     p.add_argument("--count", type=int)
     p.add_argument("--budget", type=int, default=2304)

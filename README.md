@@ -674,6 +674,48 @@ python -m bench.carry_report "$OUT/numerics" --books "$CLEAN" \
   --output "$OUT/numerics/summary.json"
 ```
 
+### Does the order of the projection matter?
+
+After observing the read error above, we found an algorithmic
+difference between the two implementations. The native correction
+updates the residual after each stored direction. The original
+NumPy implementation uses one residual for every column in that pass.
+The [ordered variant](bench/replica.py) changes just this second pass.
+Both preserve the full untruncated write in exact arithmetic.
+[The amplification bound](THEORY.md#projection-order-in-a-packed-recurrence)
+depends on whether earlier corrections in the pass are visible.
+
+The [comparison](bench/projection.py) uses the same layers, policies
+and native input trajectories as the component replay. Both replicas
+carry their full history. The first 12 books in the permutation are
+diagnostic. The next 12 have native scores but were withheld from this
+numerical comparison. Use these additional books to test whether the
+ordered pass reduces relative read error on more than half of books.
+Pool all three layers within each book and count ties as failures to
+improve. Use two-sided exact binomial intervals with a 99% family level
+over the two policies under an independent book model.
+
+For each layer, record the largest ratio of the remaining value norm
+to the incoming complement norm and the Gram eigenvalue there. Count
+ratios above one by more than $10^{-10}$. Step, head and layer indices
+start at zero. The separate language run uses the original 12 books
+and lets *all* layers evolve freely. Its estimates are descriptive.
+Keep the original NumPy scores in all prior analyses. The NumPy
+implementations use the same packed state allowance. Their temporary
+arrays and the spectral checks are outside the native service budget.
+
+Run these commands after generating the original PG-19 tables,
+including the component replay. Use `numpy_ordered` as the engine
+in `bench.recurrent` for other calibrated residual runs.
+
+```sh
+mkdir "$OUT/projection"
+python -m bench.projection "$DATA" "$OUT/projection/layers.csv"
+python -m bench.projection "$DATA" "$OUT/projection/language.csv" --language
+python -m bench.projection_report "$OUT/projection" --books "$CLEAN" \
+  --components "$OUT/numerics" --output "$OUT/projection/summary.json"
+```
+
 ### Sensitivity to CPU build flags
 
 The [build comparison](bench/portability.py) repeats the complete

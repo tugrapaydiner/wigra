@@ -2054,3 +2054,49 @@ length. Here $d_j$ denotes a stored KV width. Direct gathers of complete
 rows require the sum over sources of the prefix and suffix sizes times
 the group size. This comparison excludes the original attention tensors
 and model workspace, which are needed by both paths.
+
+## Projection order in a packed recurrence
+
+Let $U=[u_1,\ldots,u_r]$ contain the decoded value directions of a
+head and let $v$ denote the incoming value in the complement. Packing
+normalizes each column but can destroy mutual orthogonality. The first
+pass uses $p=U^\top v$ and $a=v-Up$. The [NumPy implementation](bench/replica.py)
+supports two second passes.
+
+* Simultaneous correction sets $w=(I-UU^\top)a$ and adds $U^\top a$ to $p$.
+* Ordered correction starts at $w=a$. For $j=1,\ldots,r$ compute
+  $b_j=u_j^\top w$, add it to $p_j$ and replace $w$ by $w-u_jb_j$.
+  The [native recurrence](cpp/rank.h) uses this order.
+
+In both cases the final coefficients $c$ obey $v=Uc+w$. The update
+adds $kc^\top$ to the resident key factors and offers the remaining
+outer product $kw^\top$. The complete write is identical before
+reduction, in exact arithmetic. Dropping a direction or rounding the
+result can separate the two trajectories. Each pass requires $2rd$
+individual multiplications at
+complement width $d$. The ordered second pass introduces a dependency
+between successive columns, so actual times can differ.
+
+Let $\lambda=\lambda_{\max}(U^\top U)$, zero when $r=0$, and
+$B=\max(1,\lambda-1)$. The spectral theorem gives
+$\|I-UU^\top\|_2\le B$. For simultaneous correction the residual is
+$(I-UU^\top)^2v$, so its norm is at most $B^2\|v\|$. For ordered
+correction, one step starting at $z$ obeys
+
+$$
+\|z-u_j u_j^\top z\|^2 =
+\|z\|^2 - (2-\|u_j\|^2)(u_j^\top z)^2.
+$$
+
+As long as each squared column norm is at most two, every correction
+is nonexpansive. Hence $\|w\|\le\|a\|\le B\|v\|$. These bounds apply
+to exact operations on decoded vectors. Neither proves that the
+whole recurrent system is stable.
+
+For $r$ identical unit columns and $v$ along their common axis, the
+simultaneous residual norm is $(r-1)^2\|v\|$. One ordered correction
+removes the entire residual. This case attains the quadratic bound
+for $r\ge 2$. If the columns are orthonormal, the second correction
+in either implementation is zero. An increase in the residual is a
+warning about cancellation and possible truncation error. It does not
+measure downstream loss.
