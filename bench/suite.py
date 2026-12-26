@@ -166,15 +166,28 @@ def run(data, output, selected, show):
         subprocess.run(cmd, check=True, env=env)
 
 
+def parse_runs(parser):
+    """Keep the frozen study as default across execution and analysis."""
+    parser.add_argument("names", nargs="*", help="default to the frozen protocol")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="include the follow-up and all supplementary suites",
+    )
+    args = parser.parse_args()
+    if args.all:
+        if args.names:
+            parser.error("choose --all or list individual suites")
+        args.names = list(catalog())
+    return args
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument(
-        "names", nargs="*", help="default: all suites in protocol order"
-    )
-    parser.add_argument(
         "--show", action="store_true", help="print commands without running them"
     )
-    args = parser.parse_args()
+    args = parse_runs(parser)
     run(args.data, args.output, args.names, args.show)

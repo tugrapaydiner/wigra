@@ -9,7 +9,7 @@ import numpy as np
 
 from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, service
-from .suite import PIVOT_TABLES, catalog, pivot_protocol, protocol
+from .suite import PIVOT_TABLES, catalog, parse_runs, pivot_protocol, protocol
 
 
 def ratio(rows, num, den):
@@ -484,8 +484,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("names", nargs="*")
-    args = parser.parse_args()
+    args = parse_runs(parser)
     result = analyze(args.directory, args.names)
     text = json.dumps(result, indent=2, allow_nan=False) + "\n"
     with args.out.open("x") as f:

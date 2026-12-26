@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 from scipy.special import logsumexp
-from scipy.stats import t
+from scipy.stats import binom, t
 
 from .evidence import dimensions, require
 
@@ -101,6 +101,55 @@ def service(rows, method):
     return float(np.median(costs))
 
 
+def median_band(x, tail):
+    """Distribution-free order interval for a common population median."""
+    sample = np.sort(x, axis=0)
+    n = len(sample)
+    indices = np.arange(n // 2)
+    eligible = indices[binom.cdf(indices, n, 0.5) <= tail]
+    require(len(eligible) > 0, "too few units for a finite median interval")
+    i = int(eligible[-1])
+    return sample[[i, -1 - i]]
+
+
+def sensitivity(x, controls, tail, threshold):
+    """Secondary checks only. The decision uses full-sample mean effects."""
+    bands = median_band(x, tail)
+    means_without = ((x.sum(0) - x) / (len(x) - 1)).min(1)
+    return {
+        "minimum_median_interval": bands.min(1).tolist(),
+        "leave_one_out_minimum_range": [
+            float(means_without.min()),
+            float(means_without.max()),
+        ],
+        "controls": {
+            m: {
+                "median": float(np.median(x[:, j])),
+                "median_interval": bands[:, j].tolist(),
+                "above_margin": int((x[:, j] > threshold).sum()),
+                "at_margin": int((x[:, j] == threshold).sum()),
+            }
+            for j, m in enumerate(controls)
+        },
+    }
+
+
+def paired_time(rows, target, control):
+    """Median of within-round service ratios, a descriptive timing measure."""
+    pairs = {}
+    for r in rows.values():
+        m = r["method"]
+        if m in (target, control):
+            cost = r["prefill_ns"] + r["encode_ns"] + sum(r["step_ns"])
+            pairs.setdefault(r["trial"], {})[m] = cost / len(r["step_ns"])
+    ratios = np.array([r[target] / r[control] for r in pairs.values()])
+    return {
+        "paired_rounds": len(ratios),
+        "median_paired_ratio": float(np.median(ratios)),
+        "median_paired_interval_95": median_band(ratios, 0.025).tolist(),
+    }
+
+
 def assess(plan, name, rows, timing=None):
     endpoint = plan["primary"][name]
     spec = plan["suites"][name]
@@ -134,6 +183,7 @@ def assess(plan, name, rows, timing=None):
         "minimum_contrast": float(x.mean(0).min()),
         "minimum_interval": [float(lower), float(upper)],
         "quality": decision,
+        "sensitivity": sensitivity(x, controls, tail, threshold),
         "controls": {
             method: {
                 "mean": float(means[j + 1]),
@@ -144,6 +194,7 @@ def assess(plan, name, rows, timing=None):
         },
     }
     if timing is not None:
+        result["sensitivity"].update(paired_time(timing, target, best))
         ratio = service(timing, target) / service(timing, best)
         result.update(
             service_ratio=ratio, service_passes=ratio <= stats["max_service_ratio"]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .suite import catalog, protocol
+from .suite import catalog, parse_runs, protocol
 
 CASES = (
     "random",
@@ -451,11 +451,10 @@ def export(rows, directory, name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("names", nargs="*")
     parser.add_argument(
         "--export", type=Path, help="write normalized CSV files into a new directory"
     )
-    args = parser.parse_args()
+    args = parse_runs(parser)
     for name in args.names or protocol()["suites"]:
         data = read(args.source, name)
         if args.export:

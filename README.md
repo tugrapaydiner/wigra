@@ -169,7 +169,7 @@ feasible choices unchanged. The incomplete run was discarded and the
 suite restarted at the original first seed. No methods, seeds, margins
 or contrasts changed.
 
-To reproduce the full study, use two threads for every fitting command
+To reproduce the original study, use two threads for every fitting command
 above and add the other two compact core widths. Use separate directories
 for inputs and output tables.
 
@@ -223,6 +223,23 @@ For the two unbounded loss endpoints only the latter two apply and coverage
 is approximate. Inference assumes independent units within an endpoint.
 Repeated measurements on related documents can weaken that assumption.
 Intervals in the replication section are descriptive and pointwise.
+
+Additional sensitivity checks keep the full-sample decision unchanged.
+The report counts units exceeding each margin and recomputes the
+minimum mean contrast after leaving out each unit in turn, allowing the
+best control to change. It also reports intervals for the medians of
+paired differences. For independent draws with a common median, choose
+the largest one-based index $k$ such that
+$\Pr[\mathrm{Binomial}(n,0.5)<k]$ is at most the assigned tail probability.
+The interval from order statistic $k$ to $n+1-k$ covers that median
+except when one of the two binomial tails occurs. Apply the same
+within-family tail allocation as for the mean. The two analyses have
+separate coverage statements.
+
+For timings the primary service ratio divides two medians. A descriptive
+check pairs methods by randomized round and takes the median of the
+within-round ratios with a pointwise 95% order interval. System load can
+correlate adjacent rounds and weaken this interpretation.
 
 ### Additional recurrent controls
 
@@ -372,4 +389,23 @@ fixed-width policy of identical precision.
 python -m bench.suite "$DATA" "$OUT" risk
 python -m bench.evidence "$OUT" risk --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/risk.json" stream_primary risk
+```
+
+### Run the complete comparison
+
+Without suite names, the runner and both analysis commands use the original
+protocol. Use `--all` to include the follow-up and all supplementary runs.
+Use a fresh output directory. This example assumes that both checkpoints,
+all three datasets and the original fitted arrays are ready from the
+reproduction commands above. The first two commands add the supplementary
+fits. Skip any fit that is already complete.
+
+```sh
+python -m bench.stepquant "$DATA" "$DATA/stepquant.npz"
+python -m bench.quota "$DATA" "$DATA/calibration.npz" \
+  "$DATA/quotas-16-compactx8.npz" --compact --core 16 --pivots 8 --threads 2
+python -m bench.suite "$DATA" "$OUT" --all --show
+python -m bench.suite "$DATA" "$OUT" --all
+python -m bench.evidence "$OUT" --all --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/summary.json" --all
 ```
