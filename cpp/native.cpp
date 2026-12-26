@@ -101,10 +101,10 @@ PYBIND11_MODULE(_native, m) {
   auto rank = py::class_<RankMemory>(m, "RankMemory");
   rank.def(py::init<int, int, int, int, int, const std::string &, int, int,
                     float, std::vector<float>, std::vector<int>,
-                    std::vector<float>, float, float>(),
+                    std::vector<float>, float, float, int>(),
            "heads"_a, "key_dim"_a, "value_dim"_a, "ranks"_a, "bits"_a,
            "policy"_a, "floor"_a, "cap"_a, "relative"_a, "weights"_a,
-           "quotas"_a, "metric"_a, "anchor"_a, "friction"_a);
+           "quotas"_a, "metric"_a, "anchor"_a, "friction"_a, "pivots"_a = 1);
   rank.def("dense", [](RankMemory &memory) {
     py::array_t<float> dense(
         {memory.heads(), memory.dim(), memory.value_dim()});

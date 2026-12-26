@@ -160,6 +160,15 @@ title or book. Scores for different queries from that unit stay together.
 For recurrence and cache compression, state and compute are upper bounds.
 The dense model and decomposition-based quality references can exceed them.
 
+One implementation correction applies to the stream evaluation. On
+`bursts`, seed 130132, step 61 (zero-based), the original `wigra8`
+required three simultaneous admissions below the rank floor. Only two
+heads could donate. The [startup rule](THEORY.md#linear-work-in-the-size-of-the-factors)
+now defers the least costly excess requests. This leaves previously
+feasible choices unchanged. The incomplete run was discarded and the
+suite restarted at the original first seed. No methods, seeds, margins
+or contrasts changed.
+
 To reproduce the full study, use two threads for every fitting command
 above and add the other two compact core widths. Use separate directories
 for inputs and output tables.
@@ -285,4 +294,58 @@ the original replay, run
 python -m bench.suite "$DATA" "$OUT" pricing
 python -m bench.evidence "$OUT" pricing --export "$CLEAN"
 python -m bench.report "$CLEAN" "$CLEAN/pricing.json" replay pricing
+```
+
+### Follow-up on PG-19
+
+Can [successive rotations](THEORY.md#refining-the-discarded-direction)
+improve end-to-end language modeling at the same resource ceilings?
+The suffix `x8` allows up to eight rotations per write. It still uses 323
+INT8 residual slots and a core of 16 per head. The upper bound for
+`causal16x8` is 1,618,904 products per layer, below the cap of 2,097,152.
+The calibrated quotas are refitted on the same six training documents.
+`branch16x8` fixes these quotas. `adaptive16x8` permits transfers without
+the live sensitivity predictor. Both use the same successive rotations.
+Comparing with `causal16` includes the change in fitted quotas.
+
+The [follow-up plan](bench/suite.py) was specified separately after
+development on WikiText and before scoring any PG-19 books. It keeps
+the original analysis intact. Combine the previously specified PG-19
+methods with the new runs on the same 100 books. For `causal16x8`,
+compare the mean negative log likelihood over 512 tokens per book
+against all 19 bounded native alternatives. They comprise the original
+13 recurrent primary controls, `causal16`, `step4`, `dual4`, `packet16`
+and the two matched eight-pivot controls. Dense inference is a reference.
+
+Use the primary 0.5% relative perplexity margin and all-controls rule,
+with 99% simultaneous intervals within this separate family. Use the
+outer envelope of paired Student and paired book-bootstrap intervals,
+400,000 resamples and tail probability $0.01/38$. The latency check
+compares with the best observed PG-19 control in a new randomized
+timing run under the same 5% allowance. Its timing prompt follows
+`time_rwkv`. These checks concern this model and these workloads.
+The PG-19 data also support the original replication. These are
+overlapping analyses, with no pooled confidence guarantee.
+
+Additional WikiText scores and a separate double-precision implementation
+on the first 12 books in the fixed permutation are descriptive. The
+latter computes half-angle rotations, updates full arrays in NumPy and
+uses a heap to assign rank. The same checkpoint, tokenizer and calibration
+arrays are shared. Packed recurrences can diverge after small numerical
+perturbations.
+
+After running the original suites and the supplementary controls above,
+use the following commands. Run all timing measurements without concurrent
+evaluation jobs.
+
+```sh
+python -m bench.quota "$DATA" "$DATA/calibration.npz" \
+  "$DATA/quotas-16-compactx8.npz" --compact --core 16 --pivots 8 --threads 2
+python -m bench.suite "$DATA" "$OUT" pivot_language pivot_ledger pivot_pg controls_pg pivot_replica
+python -m bench.suite "$DATA" "$OUT" time_pivot memory_pivot
+python -m bench.evidence "$OUT" pivot_language pivot_ledger pivot_pg controls_pg \
+  pivot_replica time_pivot memory_pivot --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/followup.json" \
+  rwkv_primary rwkv_ledger rwkv_pg step_pg packet_pg pivot_language pivot_ledger \
+  pivot_pg controls_pg pivot_replica time_pivot memory_pivot
 ```

@@ -146,6 +146,93 @@ $O((R+H)(d_k+d_v))$, independent of context length. The FP64
 [reference](wigra/reference.py) sorts the offers in $O(H\log H)$.
 Its optional SVD oracle explicitly constructs the candidate truncations.
 
+### Refining the discarded direction
+
+One pivot is the plane update of Proposition 2. To use a larger compute
+allowance, keep the trailing column after the rotation. Pair this residual
+with each current incumbent in turn as a candidate, rotate only the best
+pair, and repeat up to $J$ pivots. Each rotation applies the same orthogonal
+change of coordinates to the key and value factors. Growing the head
+still takes the original, unrotated expansion. To hold the width, discard
+the final residual. To donate, also discard the cheapest remaining column.
+The corresponding fitted fixed-width control uses the same pivots.
+
+**Proposition 3.** For an orthonormal value basis, a fixed metric and no
+rounding, every extra pivot weakly decreases the forecast loss for *each*
+permitted removal count. The sorted allocation remains optimal on the
+refined menu.
+
+*Proof.* Let $c$ be the trailing energy and $m$ the minimum among the
+other columns after at least one pivot. We have $c\le m$. The next small
+eigenvalue $c'$ cannot exceed $c$. The chosen incumbent gains exactly
+$c-c'$ by trace conservation and the other incumbent energies do not
+change. Hence $m\le m'\le m+c-c'$. This gives both $c'\le m'$ and
+$c'+m'\le c+m$. Argument by induction and the exchange proof of Proposition
+2 give the result. The claim is conditional on the same incoming state.
+It does not order two rollouts that have already diverged. ∎
+
+**Proposition 4.** Let $G=B^\top C B$ in the original expanded frame,
+of dimension $r+1$ with $r>0$. Order its eigenvalues increasingly and write
+$D=\lambda_{r+1}-\lambda_1>0$. After $j$ pivots let $v_j$ be the unit trailing
+direction in this frame, with $c_j=v_j^\top Gv_j$. Then
+
+$$
+c_j-c_{j+1}\ge
+\frac{\lVert Gv_j-c_jv_j\rVert^2}{rD}.
+$$
+
+In particular, among the first $J$ attempted updates the minimum squared
+residual of the eigenvalue equation is at most $rD(c_0-\lambda_1)/J$.
+If $c_j<\lambda_2$ then
+
+$$
+c_{j+1}-\lambda_1 \le
+\left(1-\frac{\lambda_2-c_j}{rD}\right)(c_j-\lambda_1).
+$$
+
+*Proof.* The squared couplings to the other $r$ basis vectors sum to the
+squared residual above. For a plane with coupling $b$ and eigenvalues
+$\ell,u$, the identity $(c_j-\ell)(u-c_j)=b^2$ and $u-c_j\le D$ imply
+$c_j-\ell\ge b^2/D$. Selecting the best plane gives at least the progress
+at the largest absolute coupling. Sum this inequality for the first
+bound. For the second, the spectral theorem gives
+$v_j^\top(G-\lambda_1 I)(G-\lambda_2 I)v_j\ge0$. Expanding yields
+$\lVert Gv_j-c_jv_j\rVert^2\ge(c_j-\lambda_1)(\lambda_2-c_j)$. ∎
+
+There is no unconditional convergence to the smallest eigenvalue. For
+$0<\epsilon<1/2$, take
+
+$$
+G=\begin{bmatrix}
+1 & 1-\epsilon & 0 \\
+1-\epsilon & 1 & 0 \\
+0 & 0 & 1/2
+\end{bmatrix},\qquad v_0=e_3 .
+$$
+
+Every allowed plane keeps the trailing direction at cost $1/2$ even though
+the best discarded direction has cost $\epsilon$. The ratio is unbounded
+as $\epsilon$ tends to zero. This example is achievable with $C=I$, a
+Cholesky factor for $B$ and orthogonal value directions.
+
+With `pivots` from 1 to 16, the native loop stops at a zero trailing cost,
+after the first rotation if only one incumbent exists, or from the second
+pivot onward when the relative reduction is at most $10^{-6}$. It stages
+only the distinct changed columns, normalized and encoded once per
+candidate. The extra scratch arrays have space for $(J-1)H$ packed columns,
+$JH$ integer indices and a byte per possible incumbent. The arithmetic
+allowance above the single-pivot budget is
+
+$$
+(J-1)\big[R(2d_k+24)+H(10(d_k+d_v)+128)\big].
+$$
+
+This covers one weighted inner product and a two-dimensional solve per
+incumbent, one rotation of both factors per head and at most one additional
+encoding per head per pivot. For fixed $J$, average time per token remains
+linear in the factor sizes. Comparing policies with the same $J$ separates
+the effect of transferring rank from the effect of more rotations.
+
 ## Limits of the bounds
 
 If $(1-\epsilon)C\preceq\widehat C\preceq(1+\epsilon)C$ with $\epsilon<1$,
@@ -571,7 +658,7 @@ deferrals below the floor. Otherwise consume all ordinary offers before
 selecting the remaining deferrals. Subtract the new base cost of each
 head. Each remaining cost list is $(0)$, $(0,a)$ or $(0,a,b)$.
 
-**Proposition 3.** For any such real-valued lists, a minimum-cost
+**Proposition 5.** For any such real-valued lists, a minimum-cost
 allocation of exactly $K$ removals can be found in $O(H\log H)$ comparisons
 and $O(H)$ auxiliary space, including backtracking.
 

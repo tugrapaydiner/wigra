@@ -6,10 +6,14 @@ instructions or bytes moved. Use wall-clock measurements for latency.
 """
 
 
-def plane_products(heads, key_dim, value_dim, ranks):
+def plane_products(heads, key_dim, value_dim, ranks, pivots=1):
     """Worst case with a write at every head and a full rank pool."""
     per_rank = 14 * key_dim + 8 * value_dim + 32
     per_head = 20 * (key_dim + value_dim) + 128
+    if not 1 <= pivots <= 16:
+        raise ValueError("pivots must be in [1,16]")
+    per_rank += (pivots - 1) * (2 * key_dim + 24)
+    per_head += (pivots - 1) * (10 * (key_dim + value_dim) + 128)
     return heads * per_head + ranks * per_rank
 
 
@@ -30,11 +34,16 @@ def packet_products(heads, key_dim, value_dim, ranks):
     )
 
 
-def capacity(heads, key_dim, value_dim, maximum, *, packet=False):
+def capacity(heads, key_dim, value_dim, maximum, *, packet=False, pivots=1):
     """Maximum pool under the product cap alone, excluding any fixed core."""
-    cost = packet_products if packet else plane_products
-    base = cost(heads, key_dim, value_dim, 0)
-    step = cost(heads, key_dim, value_dim, 1) - base
+
+    def cost(ranks):
+        if packet:
+            return packet_products(heads, key_dim, value_dim, ranks)
+        return plane_products(heads, key_dim, value_dim, ranks, pivots)
+
+    base = cost(0)
+    step = cost(1) - base
     if maximum < base + step:
         raise ValueError("arithmetic budget cannot hold a nonempty pool")
     return int((maximum - base) // step)

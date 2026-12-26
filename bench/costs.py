@@ -44,7 +44,16 @@ def stream_products(name, budget, heads, width, state):
     return cost(heads, d, d, total)
 
 
+def refinement(name):
+    """An optional xN suffix specifies N sequential planes per innovation."""
+    match = re.fullmatch(
+        r"((?:branch|adaptive|causal|weighted)[0-9]+)x([2-9]|1[0-6])", name
+    )
+    return (match[1], int(match[2])) if match else (name, 1)
+
+
 def recurrent_products(name, budget, compact):
+    name, pivots = refinement(name)
     h = 32
     d = 64
     if name in ("dense", "spectral", "rebase", "rebase_tuned"):
@@ -89,8 +98,10 @@ def recurrent_products(name, budget, compact):
         * (budget - 4 - c * row_bytes(d, 8))
         // (row_bytes(d, 8) + row_bytes(d - c, 8))
     )
-    cost = packet_products if name.startswith("packet") else plane_products
-    return base + cost(h, d, d - c, min(total, h * min(48, d - c)))
+    total = min(total, h * min(48, d - c))
+    if name.startswith("packet"):
+        return base + packet_products(h, d, d - c, total)
+    return base + plane_products(h, d, d - c, total, pivots)
 
 
 def check(products, budget, heads):

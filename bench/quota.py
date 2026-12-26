@@ -35,7 +35,7 @@ def optimal_quotas(cost, total, lower):
     return result
 
 
-def fit(data, calibration, destination, core=0, compact=False):
+def fit(data, calibration, destination, core=0, compact=False, pivots=1):
     model = RWKV7(
         data / "RWKV7-G1n-1.5B-20261212", lambda _: matrix(32, 64, 64, budget=524288)
     )
@@ -71,6 +71,7 @@ def fit(data, calibration, destination, core=0, compact=False):
                 "policy": "fixed",
                 "metric": C[i],
                 "cap": cap,
+                "pivots": pivots,
             }
             if core:
                 state = subspace(frames[i], 64, core, compact=compact, **options)
@@ -110,6 +111,7 @@ if __name__ == "__main__":
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--core", type=int, default=0, choices=[0, 8, 16, 24, 32])
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--pivots", type=int, default=1, choices=range(1, 17))
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
-    fit(args.data, args.calibration, args.out, args.core, args.compact)
+    fit(args.data, args.calibration, args.out, args.core, args.compact, args.pivots)

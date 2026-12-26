@@ -27,10 +27,54 @@ def protocol():
     return json.loads(PROTOCOL.read_text())
 
 
+PIVOT_TABLES = ("rwkv_pg", "step_pg", "packet_pg", "pivot_pg", "controls_pg")
+
+
+def pivot_protocol():
+    """Separate PG-19 follow-up, with its own simultaneous error budget."""
+    base = protocol()
+    original = base["primary"]["rwkv_primary"]
+    controls = [
+        *original["controls"],
+        original["method"],
+        "step4",
+        "dual4",
+        "packet16",
+        "branch16x8",
+        "adaptive16x8",
+    ]
+    endpoint = {
+        **original,
+        "method": "causal16x8",
+        "controls": controls,
+        "timing": "time_pivot",
+    }
+    return {
+        "inference": {
+            **base["inference"],
+            "alpha": 0.01,
+            "seed": 671219,
+            "replicates": 400000,
+        },
+        "primary": {"pivot_pg": endpoint},
+        "suites": {"pivot_pg": base["suites"]["rwkv_pg"]},
+    }
+
+
 def catalog():
-    """Add descriptive comparisons. The default program stays frozen."""
+    """Add the follow-up and supplementary comparisons to the frozen program."""
     experiments = protocol()["suites"]
+    endpoint = pivot_protocol()["primary"]["pivot_pg"]
+    pivot = ["causal16x8", "branch16x8", "adaptive16x8"]
+    taken = {*experiments["rwkv_pg"]["args"]["methods"], "step4", "packet16", *pivot}
+    controls = [m for m in endpoint["controls"] if m not in taken]
     for name, base, methods in (
+        ("pivot_language", "rwkv_primary", pivot),
+        ("pivot_ledger", "rwkv_ledger", pivot[:2]),
+        ("pivot_pg", "rwkv_pg", pivot),
+        ("controls_pg", "rwkv_pg", controls),
+        ("time_pivot", "time_rwkv", [endpoint["method"], *endpoint["controls"]]),
+        ("memory_pivot", "memory_rwkv", pivot),
         ("packet_stream", "stream_primary", ["packet4", "packet8", "capped4"]),
         (
             "time_packet_stream",
@@ -53,6 +97,14 @@ def catalog():
             "runner": parent["runner"],
             "args": {**parent["args"], "methods": methods},
         }
+    experiments["pivot_replica"] = {
+        "runner": "recurrent",
+        "args": {
+            **experiments["rwkv_replica"]["args"],
+            "methods": pivot[:2],
+            "count": 12,
+        },
+    }
     experiments["pricing"] = {
         "runner": "pricing",
         "args": experiments["replay"]["args"].copy(),

@@ -1,7 +1,8 @@
 """Independent NumPy implementation of the INT8 residual recurrence.
 
 This path uses double-precision arithmetic, batched symmetric eigensolves
-and a heap of feasible removals. Only the input weights, frame, forecasts
+or half-angle rotations, and a heap of feasible removals. Only the input weights,
+frame, forecasts
 and state budget are shared with the native operator.
 """
 
@@ -54,7 +55,9 @@ class Replica:
         transfer=True,
         compact=False,
         forecast=None,
+        pivots=1,
     ):
+        self.pivots = pivots
         self.frame = frame.astype(np.float64)
         if compact:
             # Derive the QR vectors independently by unblocked reflections.
@@ -117,7 +120,49 @@ class Replica:
             z.nbytes for pair in (self.core, self.x, self.u) for z in pair
         )
 
+    def refine(self, x, u, z, direction, occupied, active):
+        """Rotate the last component repeatedly, using half-angle formulas."""
+        x, u, z, v = (t.copy() for t in (x, u, z, direction))
+        active = active.copy()
+        touched = np.zeros_like(occupied)
+        diagonal = (x * x * self.metric[:, None]).sum(2)
+        residual = (z * z * self.metric).sum(1)
+        for i in range(self.pivots):
+            rows = np.flatnonzero(active)
+            if not len(rows):
+                break
+            a = diagonal[rows]
+            b = residual[rows, None]
+            cross = (x[rows] @ (z[rows] * self.metric[rows])[:, :, None])[..., 0]
+            score = (a + b - np.hypot(a - b, 2 * cross)) / 2
+            index = np.where(occupied[rows], score, np.inf).argmin(1)
+            j = rows, index
+            angle = (
+                np.arctan2(
+                    2 * cross[np.arange(len(rows)), index], diagonal[j] - residual[rows]
+                )
+                / 2
+            )
+            c, s = np.cos(angle)[:, None], np.sin(angle)[:, None]
+            for factors, extra in ((x, z), (u, v)):
+                old, new = factors[j], extra[rows]
+                factors[j] = c * old + s * new
+                extra[rows] = c * new - s * old
+            touched[j] = True
+            diagonal[j] = (x[j] ** 2 * self.metric[rows]).sum(1)
+            loss = (z[rows] ** 2 * self.metric[rows]).sum(1)
+            active[rows] = (loss > 0) & (self.count[rows] > 1)
+            if i:
+                active[rows] &= loss < 0.999999 * residual[rows]
+            residual[rows] = loss
+        norm = np.linalg.norm(u[touched], axis=1, keepdims=True).clip(min=1e-12)
+        x[touched] *= norm
+        u[touched] /= norm
+        return x, u, residual, np.where(occupied, diagonal, np.inf)
+
     def step(self, q, k, v, decay, left, right, gate=None, *, capture=False):
+        if capture and self.pivots > 1:
+            raise ValueError("one-action replay requires a single pivot")
         h, c, m, d = self.h, self.c, self.m, self.d
         r = max(int(self.count.max()), 1)
         occupied = np.arange(r) < self.count[:, None]
@@ -155,22 +200,32 @@ class Replica:
         z = mag[:, None] * k
         direction = residual / np.maximum(mag[:, None], 1.0e-30)
         count = self.count + grow.astype(np.int32)
-        # Compare all two-dimensional restrictions of the weighted Gramian.
-        gram = np.empty((h, r, 2, 2))
-        gram[:, :, 0, 0] = np.einsum("hij,hj,hij->hi", x, self.metric, x)
-        gram[:, :, 1, 1] = (self.metric * z * z).sum(1, keepdims=True)
-        gram[:, :, 0, 1] = gram[:, :, 1, 0] = np.einsum(
-            "hij,hj->hi", x, self.metric * z
-        )
-        vals, axes = np.linalg.eigh(gram)
-        best = np.where(occupied, vals[:, :, 0], np.inf).argmin(1)
         rows = np.arange(h)
-        span = (rows, best)
         has_plane = grow & (self.count > 0)
-        small = np.maximum(0, vals[span][:, 0])
-        remaining = gram[:, :, 0, 0].copy()
-        remaining[~occupied] = np.inf
-        remaining[span] = np.where(has_plane, vals[span][:, 1], remaining[span])
+        if self.pivots > 1:
+            tx, tu, small, remaining = self.refine(
+                x, u, z, direction, occupied, has_plane
+            )
+        else:
+            # Compare all two-dimensional restrictions of the weighted Gramian.
+            gram = np.empty((h, r, 2, 2))
+            gram[:, :, 0, 0] = np.einsum("hij,hj,hij->hi", x, self.metric, x)
+            gram[:, :, 1, 1] = (self.metric * z * z).sum(1, keepdims=True)
+            gram[:, :, 0, 1] = gram[:, :, 1, 0] = np.einsum(
+                "hij,hj->hi", x, self.metric * z
+            )
+            vals, axes = np.linalg.eigh(gram)
+            best = np.where(occupied, vals[:, :, 0], np.inf).argmin(1)
+            span = (rows, best)
+            small = np.maximum(0, vals[span][:, 0])
+            remaining = gram[:, :, 0, 0].copy()
+            remaining[~occupied] = np.inf
+            remaining[span] = np.where(has_plane, vals[span][:, 1], remaining[span])
+            coef = axes[rows, best, :, 1]
+            tied = (gram[rows, best, 0, 1] == 0) & (
+                gram[rows, best, 0, 0] == gram[rows, best, 1, 1]
+            )
+            coef[tied] = [1.0, 0.0]
         donate = remaining.argmin(1)
         cost = remaining[rows, donate]
         first = np.where(has_plane, small, cost)
@@ -181,7 +236,7 @@ class Replica:
         if capture:
             base = np.stack([first, second])
         if self.uses_gate:
-            coef, gain, eps = self.forecast
+            regression, gain, eps = self.forecast
             features = np.column_stack(
                 [
                     (q * q).mean(1),
@@ -193,9 +248,9 @@ class Replica:
                     read.var(1) + eps,
                 ]
             )
-            prediction = (np.log(np.maximum(features, 1.0e-15)) * coef[:, :7]).sum(
-                1
-            ) + coef[:, 7]
+            prediction = (
+                np.log(np.maximum(features, 1.0e-15)) * regression[:, :7]
+            ).sum(1) + regression[:, 7]
             scale = np.exp(np.clip(prediction, -2, 2))
             first *= scale
             second *= scale
@@ -209,11 +264,6 @@ class Replica:
             else np.maximum(0, count - self.fixed)
         )
 
-        coef = axes[rows, best, :, 1]
-        tied = (gram[rows, best, 0, 1] == 0) & (
-            gram[rows, best, 0, 0] == gram[rows, best, 1, 1]
-        )
-        coef[tied] = [1.0, 0.0]
         if capture:
             # Snapshot a completed decision before the new factors overwrite
             # the alternatives. The scorer only receives these snapshots.
@@ -233,15 +283,19 @@ class Replica:
                 "grow": grow,
             }
         rotate = has_plane & (drop > 0)
-        idx = rows[rotate]
-        pos = best[rotate]
-        coef = coef[rotate]
-        direction_old = coef[:, :1] * u[idx, pos] + coef[:, 1:] * direction[idx]
-        scale = np.maximum(
-            1.0e-12, np.linalg.norm(direction_old, axis=1, keepdims=True)
-        )
-        x[idx, pos] = (coef[:, :1] * x[idx, pos] + coef[:, 1:] * z[idx]) * scale
-        u[idx, pos] = direction_old / scale
+        if self.pivots > 1:
+            x[rotate] = tx[rotate]
+            u[rotate] = tu[rotate]
+        else:
+            idx = rows[rotate]
+            pos = best[rotate]
+            coef = coef[rotate]
+            direction_old = coef[:, :1] * u[idx, pos] + coef[:, 1:] * direction[idx]
+            scale = np.maximum(
+                1.0e-12, np.linalg.norm(direction_old, axis=1, keepdims=True)
+            )
+            x[idx, pos] = (coef[:, :1] * x[idx, pos] + coef[:, 1:] * z[idx]) * scale
+            u[idx, pos] = direction_old / scale
         donate_now = (count - drop) < self.count
         occupied[rows[donate_now], donate[donate_now]] = False
         keep = np.column_stack((occupied, grow & (drop == 0)))

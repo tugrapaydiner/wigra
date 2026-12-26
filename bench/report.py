@@ -9,7 +9,7 @@ import numpy as np
 
 from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, service
-from .suite import catalog, protocol
+from .suite import PIVOT_TABLES, catalog, pivot_protocol, protocol
 
 
 def ratio(rows, num, den):
@@ -188,14 +188,13 @@ def describe(rows, spec):
     return result
 
 
-def replication(plan, tables):
+def replication(specs, tables, primary, replica, methods):
     # Descriptive, pointwise intervals on fresh books. Compare engines on
     # exactly the same subset, retaining guards against unpaired results.
-    methods = ["causal16", "branch16", "branch24"]
-    full = plan["suites"]["rwkv_pg"]
-    subset = plan["suites"]["rwkv_replica"]
-    native = tables["rwkv_pg"]
-    numpy = tables["rwkv_replica"]
+    full = specs[primary]
+    subset = specs[replica]
+    native = tables[primary]
+    numpy = tables[replica]
     observations = [
         matrix(native, full, methods, "nll"),
         matrix(native, subset, methods, "nll"),
@@ -297,9 +296,36 @@ def analyze(directory, names):
             ),
         }
     if {"rwkv_pg", "rwkv_replica"} <= tables.keys():
-        result["replication"] = replication(plan, tables)
+        result["replication"] = replication(
+            specs,
+            tables,
+            "rwkv_pg",
+            "rwkv_replica",
+            ["causal16", "branch16", "branch24"],
+        )
     extra = {}
+    if set(PIVOT_TABLES) <= tables.keys():
+        plan2 = pivot_protocol()
+        endpoint = plan2["primary"]["pivot_pg"]
+        methods = [endpoint["method"], *endpoint["controls"]]
+        pooled = {}
+        for key in PIVOT_TABLES:
+            for index, row in tables[key].items():
+                require(index not in pooled, "duplicate follow-up scores")
+                pooled[index] = row
+        require(
+            len(set(methods)) == len(methods)
+            and {k[-1] for k in pooled} == {"dense", *methods},
+            "incomplete follow-up panel",
+        )
+        extra["pivot_pg"] = assess(plan2, "pivot_pg", pooled, tables.get("time_pivot"))
+    if {"pivot_pg", "pivot_replica"} <= tables.keys():
+        extra["pivot_replication"] = replication(
+            specs, tables, "pivot_pg", "pivot_replica", ["causal16x8", "branch16x8"]
+        )
     for name, base in (
+        ("pivot_language", "rwkv_primary"),
+        ("pivot_ledger", "rwkv_ledger"),
         ("step_language", "rwkv_primary"),
         ("step_ledger", "rwkv_ledger"),
         ("step_pg", "rwkv_pg"),

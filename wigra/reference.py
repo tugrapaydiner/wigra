@@ -46,8 +46,10 @@ class Proposal:
     deferred: bool = False
 
 
-def propose(pair, metric, grew, lower):
-    """Try one rotation with the innovation, then at most one donation."""
+def propose(pair, metric, grew, lower, pivots=1):
+    """Pair the residual with incumbents, then allow one donation."""
+    if pivots < 1:
+        raise ValueError("at least one pivot is required")
     x, u = pair
     n = x.shape[1]
     options = Proposal([pair], [], bool(grew and n <= lower))
@@ -57,20 +59,28 @@ def propose(pair, metric, grew, lower):
         return options
     norms = np.sum(metric[:, None] * x**2, axis=0)
     if grew and n > 1:
-        best = np.inf
-        for j in range(n - 1):
-            cross = (metric * x[:, j]) @ x[:, -1]
-            eig, vec = np.linalg.eigh([[norms[j], cross], [cross, norms[-1]]])
-            if eig[0] < best:
-                best = eig[0]
-                winner = j
-                axis = vec[:, 1]
-        # In an exactly isotropic plane preserve the incumbent.
-        if norms[winner] == norms[-1] and (metric * x[:, winner]) @ x[:, -1] == 0:
-            axis = np.array([1.0, 0.0])
         x, u = [mat.copy() for mat in pair]
-        for mat in (x, u):
-            mat[:, winner] = mat[:, [winner, -1]] @ axis
+        for i in range(pivots):
+            best = np.inf
+            for j in range(n - 1):
+                cross = (metric * x[:, j]) @ x[:, -1]
+                eig, vec = np.linalg.eigh([[norms[j], cross], [cross, norms[-1]]])
+                if eig[0] < best:
+                    best = eig[0]
+                    winner = j
+                    axis = vec[:, 1]
+            # In an exactly isotropic plane preserve the incumbent.
+            if norms[winner] == norms[-1] and (metric * x[:, winner]) @ x[:, -1] == 0:
+                axis = np.array([1.0, 0.0])
+            for mat in (x, u):
+                block = mat[:, [winner, -1]]
+                mat[:, winner] = block @ axis
+                if pivots > 1:
+                    mat[:, -1] = block @ np.array([-axis[1], axis[0]])
+            if n == 2 or best <= 0 or (i > 0 and best >= 0.999999 * norms[-1]):
+                break
+            if i + 1 < pivots:
+                norms = np.sum(metric[:, None] * x**2, axis=0)
         x, u = x[:, :-1], u[:, :-1]
         options.costs.append(max(0.0, float(best)))
         options.states.append((x, u))
@@ -132,6 +142,7 @@ def step(
     upper=None,
     metric=None,
     oracle=False,
+    pivots=1,
 ):
     """Advance all heads. Return current reads, new factors and local loss."""
     q, k, v, alpha, beta = (np.asarray(a, np.float64) for a in (q, k, v, alpha, beta))
@@ -159,7 +170,9 @@ def step(
         new, loss = spectral(expanded, metric, budget, floors, upper)
     else:
         choices = [
-            propose(pair, metric[i], pair[0].shape[1] > state[i][0].shape[1], lower)
+            propose(
+                pair, metric[i], pair[0].shape[1] > state[i][0].shape[1], lower, pivots
+            )
             for i, pair in enumerate(expanded)
         ]
         new, loss = allocate(choices, budget, upper)

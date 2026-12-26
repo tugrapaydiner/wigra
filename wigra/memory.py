@@ -27,6 +27,7 @@ def memory(
     metric=None,
     anchor: float = 0,
     friction: float = 1,
+    pivots: int = 1,
     max_products: int | None = None,
 ) -> RankMemory:
     """Build a streaming recurrence from a persistent state budget in bytes.
@@ -37,6 +38,9 @@ def memory(
     encoded expansion, which can be negative. Fixed and spectral use
     equal quotas unless supplied. Rebase recycles a fixed-quota subspace.
     no_rotation restricts planes to their axes.
+    For wigra and fixed, pivots sets the maximum number of successive
+    rotations with the residual innovation (1 to 16). Only the changed
+    columns are encoded for the alternative with one fewer rank.
     An attained floor is protected. When several dormant heads start
     writing, their growth toward the floor takes priority over ordinary
     growth. Each head can donate at most one incumbent rank per step.
@@ -72,7 +76,12 @@ def memory(
         ranks = min(
             ranks,
             capacity(
-                heads, key_dim, value_dim, max_products, packet=policy == "packet"
+                heads,
+                key_dim,
+                value_dim,
+                max_products,
+                packet=policy == "packet",
+                pivots=pivots,
             ),
         )
     obj = RankMemory(
@@ -90,6 +99,7 @@ def memory(
         diagonal,
         anchor,
         friction,
+        pivots,
     )
     if obj.state_bytes > budget:
         raise ValueError("allocated state exceeds budget")

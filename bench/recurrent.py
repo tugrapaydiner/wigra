@@ -15,12 +15,14 @@ from wigra import matrix, memory, periodic, row_bytes, subspace
 from wigra.rwkv import RWKV7
 
 from .corpus import books, streams
-from .costs import LIMITS, check, recurrent_products
+from .costs import LIMITS, check, recurrent_products, refinement
 
 
 def factory(name, budget, stats, quotas=None, engine="native", compact=False):
     heads, dim = 32, 64
     bound = check(recurrent_products(name, budget, compact), budget, heads)
+    name, pivots = refinement(name)
+    tag = f"x{pivots}" if pivots > 1 else ""
     allowance_ops = (
         heads * LIMITS[budget] if bound is not None and budget in LIMITS else None
     )
@@ -46,8 +48,9 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             stats["full"][i],
             core,
             budget,
-            quotas=quotas[f"{budget}_{core}"][i] if fitted else None,
+            quotas=quotas[f"{budget}_{core}{tag}"][i] if fitted else None,
             transfer=transfer,
+            pivots=pivots,
             forecast=predictor(i),
             compact=compact,
         )
@@ -107,11 +110,12 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
                 bits=8,
                 residual=style != "core",
                 compact=compact,
+                pivots=pivots,
                 policy="fixed" if fixed else "packet" if style == "packet" else "wigra",
                 floor=floor,
                 cap=min(48, dim - core),
                 metric=None if style in ("shared", "head") else stats["full"][i],
-                quotas=quotas[f"{budget}_{core}"][i]
+                quotas=quotas[f"{budget}_{core}{tag}"][i]
                 if style in ("branch", "adaptive", "causal", "packet")
                 else (),
                 anchor=1 if style in ("adaptive", "causal", "packet") else 0,
@@ -198,10 +202,14 @@ def calibration(data, methods, compact=False):
     quotas = {}
     if set(methods) & {"tuned", "anchored", "shrunk", "rebase_tuned"}:
         quotas.update(dict(np.load(data / "quotas.npz")))
-    for name in methods:
+    for method in methods:
+        name, pivots = refinement(method)
+        tag = f"x{pivots}" if pivots > 1 else ""
         match = re.fullmatch(r"(branch|adaptive|causal|packet)([0-9]+)", name)
         if match:
-            quotas.update(dict(np.load(data / f"quotas-{match[2]}{suffix}.npz")))
+            path = data / f"quotas-{match[2]}{suffix}{tag}.npz"
+            with np.load(path) as table:
+                quotas.update({k + tag: v for k, v in table.items()})
     return stats, quotas
 
 
