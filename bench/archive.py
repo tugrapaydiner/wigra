@@ -4,11 +4,13 @@ import argparse
 import hashlib
 import json
 import math
+import re
+import subprocess
 from pathlib import Path
 
 import numpy as np
 
-from .assets import digest
+from .assets import ASSETS, digest
 from .evidence import require
 from .report import analyze
 from .suite import (
@@ -68,6 +70,12 @@ def checksum(path):
 def suites(scope):
     if scope == "primary_quality":
         return list(protocol()["primary"])
+    if scope == "through_pg19":
+        return [
+            name
+            for name in catalog()
+            if not name.startswith(("paper_", "time_", "memory_"))
+        ]
     require(scope == "all", "unknown evidence scope")
     return list(catalog())
 
@@ -87,6 +95,10 @@ def records(directory, scope="all"):
         "scope": scope,
         "protocol": digest(PROTOCOL),
         "plan": hashlib.sha256(json.dumps(plans, sort_keys=True).encode()).hexdigest(),
+        "inputs": {
+            key: {"repository": repo, "revision": revision}
+            for key, (repo, revision, _, _) in ASSETS.items()
+        },
         "evidence": {
             file: digest(directory / file)
             for file in [*(name + ".csv" for name in names), "summary.json"]
@@ -114,7 +126,42 @@ def compare(actual, expected, key="summary"):
         require(type(actual) is type(expected) and actual == expected, key)
 
 
-def verify(directory, data=None):
+def provenance(manifest, names, history):
+    """Validate the source inventory without executing historical code."""
+    sources = manifest["sources"]
+    revisions = manifest["measurement_revisions"]
+    require(
+        sources["primary_implementation"] == protocol()["implementation"],
+        "different primary implementation",
+    )
+    require(set(revisions) == set(names), "incomplete measurement revisions")
+    fits = manifest["fits"]
+    require(set(fits) == set(FITS), "different fitted array inventory")
+    objects = set(sources.values()) | set(revisions.values())
+    for value in (*objects, *fits.values()):
+        require(re.fullmatch("[0-9a-f]{64}", value), "invalid revision or digest")
+    if history:
+        root = PROTOCOL.resolve().parents[1]
+
+        def git(*args):
+            return subprocess.run(
+                ["git", *args], cwd=root, capture_output=True, check=False
+            )
+
+        for value in sorted(objects):
+            check = git("merge-base", "--is-ancestor", value, "HEAD")
+            require(check.returncode == 0, f"missing revision {value} in local history")
+        expected = PROTOCOL.read_bytes()
+        for value in sorted({sources["primary_design"], *revisions.values()}):
+            original = git("cat-file", "blob", value + ":bench/protocol.json")
+            require(
+                original.returncode == 0 and original.stdout == expected,
+                f"different primary protocol at {value}",
+            )
+        print(f"Verified {len(objects)} source revisions and the original protocol.")
+
+
+def verify(directory, data=None, *, history=False):
     manifest = json.loads((directory / "manifest.json").read_text())
     scope = manifest["scope"]
     names = suites(scope)
@@ -124,6 +171,7 @@ def verify(directory, data=None):
     )
     for name, value in records(directory, scope).items():
         require(manifest[name] == value, "different " + name)
+    provenance(manifest, names, history)
     print(f"Verified {len(names)} tables and settings for {scope}.", flush=True)
     if data:
         for name in FITS:
@@ -141,5 +189,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--data", type=Path, help="check the fitted arrays as well")
+    parser.add_argument(
+        "--history", action="store_true", help="check revisions in a full Git clone"
+    )
     args = parser.parse_args()
-    verify(args.directory, args.data)
+    verify(args.directory, args.data, history=args.history)

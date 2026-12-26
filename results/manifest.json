@@ -25,7 +25,13 @@
     "price_stability": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916",
     "reproduction": "eaeda25b3cbffcfc1fa720fd81488481c432578db074f73e4423736853632916"
   },
-  "measurement_revisions": {},
+  "measurement_revisions": {
+    "stream_primary": "ea1ed4f8c52e18fb8a7aee626943116b8acfe21ff9e9750092eb4db6f5efbab2",
+    "rwkv_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "rwkv_ledger": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "bolt_primary": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e",
+    "bolt_recall": "37958b4418142d8108676d8c86b66bc3397e07ed4ef8e692af3437c80d7b445e"
+  },
   "inputs": {
     "bolt": {
       "repository": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16",

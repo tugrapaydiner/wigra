@@ -960,7 +960,18 @@ shape, type and numerical contents. These digest checks require bitwise
 agreement. Different linear algebra libraries or hardware can produce
 small changes in fitted values.
 
+The `measurement_revisions` field in the [manifest](results/manifest.json)
+identifies the source commit used to run each table. For example,
+`stream_primary` includes the cold-start correction. In a full
+Git clone, add `--history` to check that the recorded
+revisions belong to the current history and that the primary protocol
+matches its original contents. This check reads the protocol without
+running code from earlier revisions. Input repository names and pinned
+revisions are checked against the [asset list](bench/assets.py). To
+verify downloaded files separately, use `bench.assets` in offline mode.
+
 ```sh
 python -m bench.archive results
-python -m bench.archive results --data "$DATA"
+python -m bench.archive results --data "$DATA" --history
+python -m bench.assets "$DATA" rwkv bolt wiki pg squad papers --verify-only
 ```
