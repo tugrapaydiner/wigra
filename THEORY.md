@@ -1,0 +1,153 @@
+# What a rank is worth at write time
+
+Consider a layer of $H$ independent gated delta heads. Each stores a linear map
+$S=XU^\top$ from value to key space, with $U^\top U=I_r$. A read is $S^\top q$.
+A **rank unit** is one column of each factor. It bounds matrix rank, even when
+columns become dependent. Heads share a pool of $R$ units. All inputs below
+are visible by the current token. The allocator never sees the next query.
+
+## Update and interference
+
+With $\lVert k\rVert\leq 1$, $0\leq\alpha,\beta\leq 1$, define
+
+$$
+A=\alpha(I-\beta kk^\top),\qquad
+M=AS+\beta kv^\top.
+$$
+
+This is the [gated delta rule](https://arxiv.org/abs/2412.06464).
+The squared change due to the write alone, evaluated at queries with second
+moment $C$, is $\beta^2 k^\top Ck\,\lVert v-\alpha S^\top k\rVert^2$.
+Part of that change is intentional correction. Ranking heads by this quantity
+alone can waste capacity on overwrites that fit the existing subspace.
+
+We instead estimate **additional interference caused by enforcing the rank
+budget on this write**. For each candidate carried state $N$, the damage is
+
+$$
+L_C(N)=\operatorname{tr}((M-N)^\top C(M-N)).
+$$
+
+This equals the expected squared read perturbation for second moment $C$.
+The output for the current token is always $M^\top q$, before reduction.
+An exact interpretation for later reads is possible on a fixed input process.
+Let $F_j=A_{t+j}\cdots A_{t+1}$. If the two copies receive the same later
+writes without further truncations, the conditional discounted sum of squared
+read deviations is $L_C$ with
+
+$$
+C=\mathbb E\left[\sum_{j=1}^J \gamma^{j-1} F_j^\top q_{t+j}
+q_{t+j}^\top F_j \mid \mathcal F_t\right].
+$$
+
+This follows by propagating the state difference linearly. Only a forecast
+of this matrix is causal at inference. Identity weighting gives Frobenius
+loss and is proportional to expected immediate damage for isotropic probes.
+A calibrated diagonal or a head weight changes the forecast. Neither specifies
+the future queries of a running language model.
+
+## Expansion and the causal spectral bound
+
+Write $p=U^\top v$, $w=v-Up$, $\rho=\lVert w\rVert$. For a nonzero innovation,
+
+$$
+M=BV^\top,\qquad
+B=[AX+\beta kp^\top,\ \beta\rho k],\qquad V=[U,\ w/\rho].
+$$
+
+Omit the extra column for a zero write or zero residual. Expansion costs
+$O((r+1)(d_k+d_v))$ and introduces at most one new rank per head.
+The commutation with right projection and single-plane approximation follow
+[Krivorotov et al.](https://arxiv.org/abs/2612.02307). Related work uses
+[online subspace rotation](https://arxiv.org/abs/2612.27979) or
+[preconditions the write direction](https://arxiv.org/abs/2611.34985).
+Our question is when to **transfer** a unit between heads.
+
+**Proposition 1.** For prescribed positive definite $C_h$ and the *same
+incoming represented states*, a causal oracle for one compression decision
+is obtained by pooling squared singular values of $C_h^{1/2} B_h$. Reserve
+each head's minimum (clipped to its available rank), exclude components above
+its cap and retain the largest remaining values that fit. The sum of all
+discarded values is a lower bound on the loss of any representation under
+these matrix rank limits.
+
+*Proof.* Right multiplication by $V^\top$ preserves the nonzero singular
+values. Left multiplication by $C^{1/2}$ preserves rank and converts the
+objective to squared Frobenius distance. By Eckart–Young the best rank-$s$
+error is the sum of the squared singular values after $s$. Taking the largest
+marginals is feasible since each list is ordered. An exchange of any smaller
+retained marginal for a larger feasible one improves the objective. Invert the
+left scaling to realize the bound. This argument uses no future tokens. ∎
+
+It is a bound on a single action, conditional on the current state and metric.
+A spectral policy rolling forward on its own states need not bound another
+policy's recall. It also need not fit the same arithmetic budget.
+
+## Linear work in the size of the factors
+
+For an expanded head, try pairing each incumbent column $b_i$ with the new
+column $z$. Form
+
+$$
+G_i=[b_i,z]^\top C[b_i,z],\quad
+\ell_i=\tfrac12\left(G_{11}+G_{22}-
+\sqrt{(G_{11}-G_{22})^2+4G_{12}^2}\right).
+$$
+
+The smaller eigenvalue is the cost of keeping just the leading direction in
+that plane. If $a$ is the leading unit eigenvector, the retained pair is
+$([b_i,z]a,[V_i,V_{\rm new}]a)$. Choose the plane with smallest $\ell_i$.
+This gives three nested actions per head.
+
+1. Grow by one and pay zero.
+2. Keep the old rank and pay $\ell=\min_i\ell_i$.
+3. Donate one more unit by dropping the cheapest remaining column of the
+   rotated factors, paying another $m=\min_j b_j'^\top C b_j'$.
+
+If there is no innovation, permit a single donation. For an empty incumbent
+span only the new column can be removed. Respect floors and caps throughout.
+
+**Proposition 2.** The least expensive feasible marginal removals minimize
+total forecast loss within this action set.
+
+*Proof.* Errors for directions removed in sequence are orthogonal on the
+value side, so their weighted squared norms add. Each untouched column cost
+is at least $\ell$, since its two-dimensional minimum cannot exceed its own
+diagonal. The retained rotated column costs the larger eigenvalue, also at
+least $\ell$. Thus $m\geq\ell$. Apply mandatory removals above the cap and
+then take the cheapest remaining removals until the pool fits. Ties preserve
+the order within a head. The nondecreasing marginal costs give the same
+exchange argument as in Proposition 1. The previous allocation itself is
+feasible, so a solution exists when starting within the limits. ∎
+
+With diagonal weights this costs $O((R+H)(d_k+d_v)+H\log H)$ per token,
+including a comparison sort of at most $2H$ offers. Time does not grow with
+context length. This differs from sorting all singular values or storing a
+dense matrix per head. The FP64 specification in [reference.py](wigra/reference.py)
+prioritizes transparency. Its optional SVD oracle explicitly constructs the
+candidate truncations.
+
+## Limits of the bounds
+
+If $(1-\epsilon)C\preceq\widehat C\preceq(1+\epsilon)C$ with $\epsilon<1$,
+the optimizer of forecast loss has true loss at most
+$(1+\epsilon)/(1-\epsilon)$ times the best true loss over the **same fixed
+candidate set**, by applying the two inequalities to the selected and optimal
+actions. For the restricted solver this comparison fixes the candidate
+rotations and donation order. It cannot charge their approximation error
+to calibration alone.
+
+On identical open-loop inputs, let $E_t$ be dense minus compressed state after
+reduction, $D_t=M_t-N_t$. Then $E_t=A_t E_{t-1}+D_t$ and
+$\lVert A_t\rVert_2\leq\alpha_t$. Starting from zero,
+
+$$
+\lVert E_t\rVert_F \leq \sum_{s=1}^t \lVert D_s\rVert_F
+\prod_{j=s+1}^t\alpha_j.
+$$
+
+Rounding and packing errors must be included in $D_t$. Finite precision can
+break orthogonality, in which case the plane costs are estimates. Neither
+proposition gives an end-to-end guarantee under changed downstream inputs,
+nonlinear normalization or an adversarial query shift. A query can be chosen
+along a discarded direction even when its forecast weight was negligible.
