@@ -229,7 +229,8 @@ class Cursor:
         return pair[0], pair[1]
 
     @torch.inference_mode()
-    def hidden(self, model, ids):
+    def inputs(self, model, ids):
+        """Prepare a suffix call without committing any tokens."""
         ids = torch.as_tensor(ids, dtype=torch.long)
         if ids.ndim == 1:
             ids = ids[None]
@@ -259,15 +260,20 @@ class Cursor:
             "full_attention": mask(max(global_lengths) + self.seen),
             "sliding_attention": mask(min(pos, WINDOW - 1), WINDOW),
         }
-        out = model.model(
-            input_ids=ids,
-            attention_mask=masks,
-            position_ids=torch.arange(pos, pos + n)[None],
-            past_key_values=self,
-            wigra_cache=self.prefix.global_kv if self.prefix.direct else None,
-            use_cache=True,
-        )
-        self.seen += n
+        return {
+            "input_ids": ids,
+            "attention_mask": masks,
+            "position_ids": torch.arange(pos, pos + n)[None],
+            "past_key_values": self,
+            "wigra_cache": self.prefix.global_kv if self.prefix.direct else None,
+            "use_cache": True,
+        }
+
+    @torch.inference_mode()
+    def hidden(self, model, ids):
+        args = self.inputs(model, ids)
+        out = model.model(**args)
+        self.seen += args["input_ids"].shape[-1]
         return out.last_hidden_state
 
 

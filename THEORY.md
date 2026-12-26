@@ -1846,3 +1846,89 @@ $16nd^2$ multiplies to encode, and $6nd^2+2\cdot56m d(n+t+d+6)$ to
 read a suffix of length $t$ across $m/t$ branches. The two envelopes
 exclude scalar codecs, common checkpoint computations and the page SVD.
 Timings cover those operations as well.
+
+## Reusing a compressed prefix across depth
+
+The [looped readout](wigra/loop.py) separates recurrent depth from
+recurrent writes. In this Bolt tower only layers 0–14 append KV. All
+subsequent layers consume shared states. Keeping the first 15 layer
+calls, their inputs and the prefix fixed therefore fixes the appended KV
+by induction over the writers. Repeated visits to layers 20–24 can change
+the current logits, but cannot write the resulting hidden state back to
+the cache. On a fixed token path this applies again at the next step.
+Generated tokens can of course diverge. This distinction also motivates
+the [frozen-KV analysis of Xie et al.](https://arxiv.org/abs/2612.12433v1).
+
+**Skipping unscored reads.** For known tokens whose logits are never
+requested, stop at the last writer. The inductive argument gives the
+same future cache as executing the full tower on the same chunk. The
+claim holds for any fixed prefix codec here. It requires unchanged chunk
+boundaries and writer arithmetic. It makes no assertion of bitwise
+equivalence between different batch sizes or attention kernels.
+
+**Layer and block interpolation.** Write $x$ for a hidden state and $C$
+for the shared memory, including the continuation so far. A group of
+one or more layers acts by
+
+$$
+x_{i+1}=(1-a_i)x_i+a_i F_i(x_i,C),\qquad 0\le a_i\le1 .
+$$
+
+Compare the same schedule with a perturbed cache $C'$. Let $d_i$ be
+the norm of its state difference. Suppose the map with cache $C'$ is
+$L_i$-Lipschitz between the two inputs, and let
+$\epsilon_i=\lVert F_i(x_i,C')-F_i(x_i,C)\rVert$.
+Adding and subtracting $a_i F_i(x_i,C')$ and applying the triangle
+inequality gives $d_{i+1}\le b_i d_i+a_i\epsilon_i$ with
+$b_i=1-a_i+a_i L_i$. Iterating yields
+
+$$
+d_m\le d_0\prod_{i=0}^{m-1} b_i+
+\sum_{i=0}^{m-1} a_i\epsilon_i\prod_{k=i+1}^{m-1} b_k .
+$$
+
+Both occurrences of a shared layer may contribute. The inequality is
+tight for scalar affine layers of nonnegative slope with aligned
+perturbations. Half steps need not contract an expansive layer. The
+calculation compares two caches under one loop schedule. It cannot
+bound the bias from replacing five distinct trained layers with a second
+visit to another five.
+
+**Anchoring.** Let $s$ denote the prelude output, $y$ the output after
+the repeated core, and $t$ the output of the original middle stack for
+the same $s$. For each tied order fit one diagonal $G$ on training data
+to minimize $\sum\lVert s+G(y-s)-t\rVert^2$. In each channel $j$,
+
+$$
+G_{jj}=\operatorname{clip}_{[0,1]}
+\frac{\sum(y_j-s_j)(t_j-s_j)}{\sum(y_j-s_j)^2}.
+$$
+
+This follows by minimizing a scalar quadratic and projecting onto the
+interval. Choose zero for a zero denominator. The code floors the
+denominator at $10^{-30}$, accumulates in FP64 and stores 1,536 FP32
+scalars per order. The mixtures are computed in FP32 and cast back to
+BF16. For a fixed gate the cache perturbation after mixing is bounded by
+$\lVert I-G\rVert d_0+\lVert G\rVert d_m$ in the Euclidean norm. Training
+error on hidden activations need not predict token loss.
+
+**Prices for repeated reads.** The last global source has five groups of
+consumer queries in the dense pass, from layers 14, 19, 24, 29 and 34.
+For a 35-call fold, replace the observations from layer 29 with a second
+copy from layer 24 in the live sensitivity sum. This substitution uses
+the same 16 prompt positions, 56 heads in total across the three sources
+and the original calibration prior. It estimates a second visit from
+the first visit. The true second query can differ, as can the queries of
+later layers. No suffix tokens enter the allocator.
+
+Even with exact queries, adding visit sensitivities can misprice a shared
+error. For one coefficient perturbation, let $u$ and $v$ be its two
+linearized contributions propagated to the same output, including all
+subsequent Jacobians. The squared error is
+$\lVert u\rVert^2+\lVert v\rVert^2+2\langle u,v\rangle$. It ranges from
+$(\lVert u\rVert-\lVert v\rVert)^2$ to $(\lVert u\rVert+\lVert v\rVert)^2$.
+Both extremes occur for scalar outputs. Treating two uses as independent
+can therefore miss cancellation or underestimate the loss by a factor
+of two even with the two correct marginal energies. The visit substitution
+is a testable proxy for the live component, without a claim of optimality
+for the final logits.

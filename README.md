@@ -167,6 +167,33 @@ All run in the same checkpoint and prompt harness. The code uses its own
 CPU packing and kernels. The [derivation](THEORY.md) specifies the
 forecasts, approximations and accounting conventions.
 
+### Looped decoding on a shared prefix
+
+The [depth schedules](wigra/loop.py) follow the prelude, repeated core
+and coda in [Grootendorst’s visual guide](https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-looped-transformers).
+They reuse frozen Bolt layers, including their original positional and
+per-layer inputs. Dense prefill uses the complete checkpoint. During
+continuation, only layers 0–14 write to the cursor. A token can revisit
+the core without appending any KV rows.
+
+* At 35 decoder calls, `fold` runs layers 0–19 once, 20–24 twice and
+  30–34 once. `anchor` mixes the repeated core's output with its input
+  using a [fitted channel gate](bench/anchor.py). Each uses 30 distinct
+  layers. `stock` keeps all 35.
+* At 40 calls, `repeat` runs the same core twice and keeps layers 25–34.
+  `block` interpolates halfway after each core visit. `cycle` does so
+  after each layer in each visit, following the substep idea of
+  [Chen et al.](https://arxiv.org/abs/2605.23872v1).
+* The paired orders `fold_pair`, `anchor_pair` and `pair` apply each
+  layer twice in immediate succession. They match the calls and mixing
+  costs of `fold`, `anchor` and `cycle`, respectively.
+
+Use `wigra.loop.prime(model, cursor, ids)` for known continuation tokens
+whose logits are unused. It stops after the last KV writer. Call
+`wigra.loop.hidden(model, cursor, next_ids, "cycle")` for scored tokens.
+Both operations advance the same bounded cursor. The [error analysis](THEORY.md#reusing-a-compressed-prefix-across-depth)
+explains why two reads of one cache need not have independent errors.
+
 ## Reproduction
 
 Use a fresh environment from the repository root. Set `DATA` to a directory
