@@ -16,6 +16,13 @@ link = [f"-l:{lib}"] if platform.startswith("linux") and lib else ["-llapack"]
 setup(
     ext_modules=[
         Pybind11Extension(
+            "wigra._dual",
+            ["cpp/dual.cpp"],
+            depends=["cpp/codec.h"],
+            cxx_std=20,
+            extra_compile_args=args,
+        ),
+        Pybind11Extension(
             "wigra._native",
             ["cpp/native.cpp"],
             depends=[

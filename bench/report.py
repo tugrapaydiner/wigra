@@ -9,7 +9,7 @@ import numpy as np
 
 from .evidence import dimensions, read, require
 from .inference import assess, intervals, matrix, service
-from .suite import protocol
+from .suite import catalog, protocol
 
 
 def ratio(rows, num, den):
@@ -223,16 +223,15 @@ def replication(plan, tables):
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
+    specs = catalog()
     require(
-        len(set(selected)) == len(selected) and set(selected) <= set(plan["suites"]),
+        len(set(selected)) == len(selected) and set(selected) <= set(specs),
         "unknown or repeated suite",
     )
     tables = {name: read(directory, name) for name in selected}
     result = {
         "version": plan["version"],
-        "suites": {
-            name: describe(rows, plan["suites"][name]) for name, rows in tables.items()
-        },
+        "suites": {name: describe(rows, specs[name]) for name, rows in tables.items()},
     }
     primary = {}
     for name, item in plan["primary"].items():
@@ -256,6 +255,35 @@ def analyze(directory, names):
         }
     if {"rwkv_pg", "rwkv_replica"} <= tables.keys():
         result["replication"] = replication(plan, tables)
+    extra = {}
+    for name, base in (
+        ("step_language", "rwkv_primary"),
+        ("step_ledger", "rwkv_ledger"),
+        ("step_pg", "rwkv_pg"),
+    ):
+        if name in tables and base in tables:
+            unit_spec = specs[base]
+            methods = specs[name]["args"]["methods"]
+            metric = "recall" if name == "step_ledger" else "nll"
+            y = matrix(tables[base], unit_spec, ["causal16"], metric)
+            z = matrix(tables[name], unit_spec, methods, metric)
+            diff = y - z if metric == "recall" else z - y
+            ci = intervals(diff, 0.025, 100000, 38172, bounded=metric == "recall")[
+                "envelope"
+            ]
+            extra[name] = {
+                "metric": metric,
+                "units": len(y),
+                "causal16_advantage": {
+                    m: {
+                        "mean": float(diff[:, i].mean()),
+                        "interval_95": ci[:, i].tolist(),
+                    }
+                    for i, m in enumerate(methods)
+                },
+            }
+    if extra:
+        result["supplementary"] = extra
     return result
 
 

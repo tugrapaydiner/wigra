@@ -26,6 +26,24 @@ def protocol():
     return json.loads(PROTOCOL.read_text())
 
 
+def catalog():
+    """Add descriptive comparisons. The default program stays frozen."""
+    experiments = protocol()["suites"]
+    for name, base, methods in (
+        ("step_language", "rwkv_primary", ["step4", "dual4"]),
+        ("step_ledger", "rwkv_ledger", ["step4"]),
+        ("step_pg", "rwkv_pg", ["step4"]),
+        ("time_step", "time_rwkv", ["causal16", "branch16", "step4", "dual4"]),
+        ("memory_step", "memory_rwkv", ["step4", "dual4"]),
+    ):
+        parent = experiments[base]
+        experiments[name] = {
+            "runner": parent["runner"],
+            "args": {**parent["args"], "methods": methods},
+        }
+    return experiments
+
+
 def command(spec, data, destination):
     runner = spec["runner"]
     if runner not in RUNNERS:
@@ -44,8 +62,8 @@ def command(spec, data, destination):
 
 
 def run(data, output, selected, show):
-    config = protocol()["suites"]
-    names = selected or list(config)
+    config = catalog()
+    names = selected or list(protocol()["suites"])
     if len(names) != len(set(names)) or not set(names) <= set(config):
         raise ValueError("choose distinct suite names from the protocol")
     env = dict(

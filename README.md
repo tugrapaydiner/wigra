@@ -214,3 +214,19 @@ For the two unbounded loss endpoints only the latter two apply and coverage
 is approximate. Inference assumes independent units within an endpoint.
 Repeated measurements on related documents can weaken that assumption.
 Intervals in the replication section are descriptive and pointwise.
+
+### Additional recurrent controls
+
+The [STEPQuant adaptation](THEORY.md#mixed-width-dual-axis-control)
+and its uniform-width ablation were added after the primary protocol was
+fixed. Their comparisons are descriptive. They use the same state and
+arithmetic limits and do not change the primary decision rule.
+
+```sh
+python -m bench.stepquant "$DATA" "$DATA/stepquant.npz"
+python -m bench.suite "$DATA" "$OUT" step_language step_ledger step_pg
+python -m bench.suite "$DATA" "$OUT" time_step memory_step
+python -m bench.evidence "$OUT" step_language step_ledger step_pg time_step memory_step --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/step.json" \
+  rwkv_primary rwkv_ledger rwkv_pg step_language step_ledger step_pg time_step memory_step
+```

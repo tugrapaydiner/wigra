@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .suite import protocol
+from .suite import catalog, protocol
 
 CASES = (
     "random",
@@ -348,7 +348,7 @@ def validate(row, runner, opts):
 
 
 def read(directory, name):
-    spec = protocol()["suites"][name]
+    spec = catalog()[name]
     runner, opts = spec["runner"], spec["args"]
     fields = FIELDS[runner].split()
     dims = dimensions(spec)
@@ -389,7 +389,7 @@ def read(directory, name):
 
 
 def export(rows, directory, name):
-    fields = FIELDS[protocol()["suites"][name]["runner"]].split()
+    fields = FIELDS[catalog()[name]["runner"]].split()
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / f"{name}.csv").open("x", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")

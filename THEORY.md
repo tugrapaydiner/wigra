@@ -329,6 +329,56 @@ factor slots as the online allocator.
   A nearest-neighbor control ranks these keys by Hamming distance with a population count
   per 64-bit key. It charges the packed value signs as well as the address.
 
+### Mixed-width dual-axis control
+
+The supplemental [STEPQuant](https://arxiv.org/abs/2609.38169) comparison
+adapts its key-row variant to the affine RWKV-7 transition. For each key
+coordinate compute $\omega_i=\mathbb E[(A_t^\top q_t)_i^2]$ and
+$\ell_i=\mathbb E[\log d_{t,i}]$ from the first eight training trajectories.
+Use $w_i=\omega_i^{1/8}$ divided by its geometric mean within the head, and
+$L_i=\sum_{j=0}^{1023}\exp(2 j\ell_i)$. The diagonal retention model omits
+the rank-one term in $A_t$ when computing $L_i$.
+
+For an updated matrix $X$ set
+$r_i=\sqrt{\mathrm{mean}_j |X_{ij}|/w_i}$, $s_i=2^{8-b_i}r_i$ and
+$Y_{ij}=X_{ij}/s_i$. The symmetric integer range is
+$[-a_i,a_i]$ with $a_i=2^{b_i-1}-1$. Initialize each column scale by
+$\max_i |Y_{ij}|/a_i$ over nonpivot rows. Round $Y_{ij}/c_j$ to the
+nearest in-range integer $z_{ij}$, take one weighted least-squares step
+
+$$
+c_j \leftarrow \frac{\sum_i (w_i s_i)^2 z_{ij}Y_{ij}}
+{\sum_i (w_i s_i)^2 z_{ij}^2},
+$$
+
+and round the codes again with the resulting scale. Retain the old scale
+for a zero denominator. Store row and column scales in FP16, including
+scale slots for pivot rows. A pivot itself is stored in FP16. All widths
+share the same read-before-compression convention.
+
+[Calibration](bench/stepquant.py) samples complete states after tokens
+128, 256, 384 and 512. For each layer, retain the 13 rows with largest
+lifetime-weighted reduction in reconstruction MSE from four bits to FP16.
+This rounds the pivot fraction in the key-row configuration of STEPQuant
+to a whole number of rows per layer. Exclude these rows and estimate the
+error curve of each other row using shared column fits at each homogeneous
+width $b\in\{2,4,6,8\}$. Use exact multiple-choice dynamic programming
+to minimize the sum of these errors weighted by $L_i$. At inference refit
+the column scales jointly at the assigned widths. The offline objective
+is a proxy because these joint scales depend on the assignments.
+
+The `step4` control charges all pivots **inside** the same total byte
+constraint as the other policies. The average code width, including pivots,
+is four bits. With $d=64$, scales cost another half bit per entry, giving
+2,304 bytes per head on average. The `dual4` ablation uses the same scaling
+with homogeneous four-bit codes and no pivots. Both charge $14d^2+32d$
+products or divisions per head. Two products per coordinate unpack the
+state, five cover the transition and read, and seven cover normalization,
+the initial column bound, two code assignments and the least-squares sums.
+The remaining term covers row and column scalars. Precision maps and
+impact weights are static. [The kernel](cpp/dual.cpp) uses a single head
+of floating-point scratch and byte-packed integer rows.
+
 ## Arithmetic budgets
 
 For a diagonal-metric plane update, a conservative upper bound on the

@@ -48,6 +48,10 @@ def recurrent_products(name, budget, compact):
     d = 64
     if name in ("dense", "spectral", "rebase", "rebase_tuned"):
         return None
+    if name in ("step4", "dual4"):
+        # Two products to unpack, five to update and read, seven to
+        # normalize, fit column scales once and requantize.
+        return h * (14 * d * d + 32 * d)
     if name in ("int4", "int8"):
         return matrix_products(h, d, d)
     if name in ("pace", "pace64", "aligned8"):

@@ -51,6 +51,15 @@ def factory(name, budget, stats, quotas=None, engine="native", compact=False):
             forecast=predictor(i),
             compact=compact,
         )
+    if name in ("step4", "dual4"):
+        from wigra._dual import DualAxis
+
+        if budget != 2304:
+            raise ValueError("the fitted dual-axis map requires 2304 bytes per head")
+        widths = stats["widths"]
+        if name == "dual4":
+            widths = np.full_like(widths, 4)
+        return lambda i: DualAxis(widths[i], stats["impact"][i], heads * budget)
     if name in ("dense", "int4", "int8"):
         bits = {"dense": 32, "int4": 4, "int8": 8}[name]
         allowance = dim * dim * 4 if bits == 32 else budget
@@ -183,6 +192,8 @@ def calibration(data, methods, compact=False):
     stats = dict(np.load(data / "calibration.npz"))
     if any(s.startswith(("causal", "predict")) for s in methods):
         stats.update(dict(np.load(data / "forecast.npz")))
+    if set(methods) & {"step4", "dual4"}:
+        stats.update(dict(np.load(data / "stepquant.npz")))
     quotas = {}
     if set(methods) & {"tuned", "anchored", "shrunk", "rebase_tuned"}:
         quotas.update(dict(np.load(data / "quotas.npz")))
