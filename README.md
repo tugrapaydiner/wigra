@@ -349,3 +349,27 @@ python -m bench.report "$CLEAN" "$CLEAN/followup.json" \
   rwkv_primary rwkv_ledger rwkv_pg step_pg packet_pg pivot_language pivot_ledger \
   pivot_pg controls_pg pivot_replica time_pivot memory_pivot
 ```
+
+### Conditional error over a full sequence
+
+For the first 32 primary stream seeds, integrate the squared distance to
+the correct value over all eligible queries at every scored position.
+The [linear oracle](THEORY.md#a-lower-bound-for-complete-trajectories)
+knows the current write, address history and probe law. It can synthesize
+arbitrary factors at each step. It serves as a lower bound on conditional
+squared error. Recall and nonlinear cache policies have different objectives.
+
+Compare the best possible use of all slots, the best use of the occupied
+slots, the best fit at the actual per-head widths and the achieved error.
+The fourth minus the third includes all previous state approximation.
+The evaluator checks the ordering at every step. It separately reproduces
+the original sampled hits and squared errors. This descriptive analysis
+uses the same streams. Each seed contributes equally, averaging its seven
+tasks first. Pointwise 95% intervals compare each WIGRA variant with the
+fixed-width policy of identical precision.
+
+```sh
+python -m bench.suite "$DATA" "$OUT" risk
+python -m bench.evidence "$OUT" risk --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/risk.json" stream_primary risk
+```

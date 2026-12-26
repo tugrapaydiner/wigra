@@ -36,6 +36,7 @@ BOLT = {
 # fixes its remaining settings in protocol.json.
 FIELDS = {
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
+    "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
     "oracle": "seed case decisions transfers spearman wigra_cost wigra_future stay_cost stay_future oracle_cost oracle_future",
     "recurrent": "split article engine compact method budget tokens correct nll_sum second_half_sum state products workspace static shifts",
     "ledger": "split article task seed length total method budget tokens matched correct answers choice_nll state shifts",
@@ -64,7 +65,7 @@ def dimensions(spec):
     runner, opts = spec["runner"], spec["args"]
     methods = opts.get("methods", [opts.get("method", "")])
     strata = [""]
-    if runner in ("streams", "oracle"):
+    if runner in ("streams", "oracle", "risk"):
         units = range(opts["first"], opts["first"] + opts["count"])
         strata = CASES
     elif runner == "timing":
@@ -272,6 +273,23 @@ def validate(row, runner, opts):
             row["error_sum"] >= 0 and abs(row["cosine_sum"]) <= row["probes"] + 1e-3,
             "invalid stream error",
         )
+    elif runner == "risk":
+        require(row["budget"] == 2304 and 0 < row["probes"] <= 3968, "probe budget")
+        pool = 255 if row["method"].endswith("4") else 135
+        require(row["capacity"] == pool, "pool capacity")
+        require(
+            0 <= row["hits"] <= row["probes"] and row["observed"] >= 0, "sampled error"
+        )
+        require(0 <= row["roundoff"] <= 2.0e-5, "decoded read discrepancy")
+        chain = [
+            0,
+            row["free"],
+            row["pool"],
+            row["occupied"],
+            row["widths"],
+            row["policy"],
+        ]
+        require(min(np.diff(chain)) >= -1.0e-5, "conditional risk inequality")
     elif runner == "oracle":
         require(
             min(

@@ -84,6 +84,14 @@ def summary(rows, runner):
                     result["mean_" + key] = np.mean(
                         [r[key] for r in rows], axis=0
                     ).tolist()
+    elif runner == "risk":
+        fields = ("free", "pool", "occupied", "widths", "policy", "observed")
+        result.update(
+            probes=sum(r["probes"] for r in rows),
+            max_read_error=max(r["roundoff"] for r in rows),
+            **keep("capacity"),
+            **{k: ratio(rows, k, "probes") for k in fields},
+        )
     elif runner == "oracle":
         result.update(
             decisions=sum(r["decisions"] for r in rows),
@@ -262,6 +270,59 @@ def replicate_cache(tables, specs):
     return out
 
 
+def risk_analysis(tables, specs):
+    """Decompose the difference in conditional risk on paired seeds."""
+    rows = tables["risk"]
+    units, cases, methods = dimensions(specs["risk"])
+    for key, row in rows.items():
+        if "stream_primary" in tables:
+            base = tables["stream_primary"][key]
+            require(
+                row["probes"] == base["probes"]
+                and row["hits"] == base["hits"]
+                and math.isclose(row["observed"], base["error_sum"], rel_tol=1.0e-7),
+                "different stream trajectories",
+            )
+        anchor = rows[key[0], key[1], "fixed" + key[2][-1]]
+        require(
+            all(row[x] == anchor[x] for x in ("pool", "free", "probes", "capacity")),
+            "different comparator bounds",
+        )
+    fields = ("unused", "allocation", "at_widths", "total")
+
+    def errors(unit, case, name):
+        r = rows[unit, case, name]
+        return (
+            np.array(
+                [
+                    r["occupied"] - r["pool"],
+                    r["widths"] - r["occupied"],
+                    r["policy"] - r["widths"],
+                    r["policy"],
+                ]
+            )
+            / r["probes"]
+        )
+
+    means = {
+        m: np.array([[errors(u, c, m) for c in cases] for u in units]).mean(1)
+        for m in methods
+    }
+    result = {}
+    for suffix in ("4", "8"):
+        diff = means["fixed" + suffix] - means["wigra" + suffix]
+        require(
+            np.allclose(diff[:, :3].sum(1), diff[:, 3]),
+            "inconsistent risk decomposition",
+        )
+        band = intervals(diff, 0.025, 100000, 37281, bounded=False)["envelope"]
+        result["wigra" + suffix + "_advantage"] = {
+            k: {"mean": float(diff[:, i].mean()), "interval_95": band[:, i].tolist()}
+            for i, k in enumerate(fields)
+        }
+    return result
+
+
 def analyze(directory, names):
     plan = protocol()
     selected = names or list(plan["suites"])
@@ -304,6 +365,8 @@ def analyze(directory, names):
             ["causal16", "branch16", "branch24"],
         )
     extra = {}
+    if "risk" in tables:
+        extra["risk"] = risk_analysis(tables, specs)
     if set(PIVOT_TABLES) <= tables.keys():
         plan2 = pivot_protocol()
         endpoint = plan2["primary"]["pivot_pg"]

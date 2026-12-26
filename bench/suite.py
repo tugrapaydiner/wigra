@@ -12,6 +12,7 @@ PROTOCOL = Path(__file__).with_name("protocol.json")
 RUNNERS = {
     "streams",
     "oracle",
+    "risk",
     "recurrent",
     "forecast",
     "replay",
@@ -117,6 +118,14 @@ def catalog():
             "count": 32,
         },
     }
+    experiments["risk"] = {
+        "runner": "risk",
+        "args": {
+            "first": experiments["stream_primary"]["args"]["first"],
+            "count": 32,
+            "methods": ["wigra4", "fixed4", "wigra8", "fixed8", "spectral8"],
+        },
+    }
     return experiments
 
 
@@ -125,7 +134,7 @@ def command(spec, data, destination):
     if runner not in RUNNERS:
         raise ValueError("unknown experiment")
     args = [sys.executable, "-m", "bench." + runner]
-    if runner not in ("streams", "oracle"):
+    if runner not in ("streams", "oracle", "risk"):
         args.append(str(data))
     args.append(str(destination))
     for name, value in spec["args"].items():

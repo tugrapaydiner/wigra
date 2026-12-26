@@ -325,6 +325,109 @@ multiplicative guarantee against future-aware allocation. This bound
 concerns squared read error. A nonlinear label decoder can recover the
 correct class from a distorted vector.
 
+### A lower bound for complete trajectories
+
+A bound against the previous compressed state can be small even when
+earlier writes have already destroyed useful information. We can instead
+price the entire error relative to a **label**. This requires a specified
+probe law and a linear memory read. The following argument covers all
+times, without resetting a policy to an oracle state.
+
+Condition on the prefix and the current write, before the query and its
+target are revealed. For one head write the output as
+$S^\top z + D^\top q$, with $z=A^\top q$, $D=\beta k v^\top$, and $S$ the
+incoming memory. Let $g=y-D^\top q$ for target $y$ and define
+
+$$
+C_z=\mathbb E[zz^\top],\qquad J=\mathbb E[zg^\top],\qquad
+T=(C_z^\dagger)^{1/2}J,\qquad e=\mathbb E[\|g\|^2].
+$$
+
+Expectations are conditional. If no probe is scored, take the whole
+loss and all singular values to be zero.
+
+**Proposition 5.** Let $\xi_{hi}$ be the decreasing squared singular
+values of $T_h$. At each time remove the entries beyond each head's
+cap. From the remaining lists take the largest $R$ entries across heads.
+Denote the selected indices by $I$. Then
+
+$$
+B_t=\sum_h e_h-\sum_{(h,i)\in I}\xi_{hi}
+$$
+
+bounds the conditional expected sum of squared label errors from below
+for every incoming allocation of total rank at most $R$. For any causal
+policy with this read rule and these rank limits, the expected cumulative
+loss is at least $\sum_t\mathbb E[B_t]$. The policy may depend on all past
+observations. Its incoming state cannot depend on the new probe beyond
+the conditioning information.
+
+*Proof.* A vector in the null space of $C_z$ has zero inner product with
+$z$ almost surely. Hence every column of $J$ lies in the range of $C_z$.
+Completing the square gives
+
+$$
+\mathbb E[\|S^\top z-g\|^2]
+=e-\|T\|_F^2+\|C_z^{1/2}S-T\|_F^2 .
+$$
+
+A truncated SVD of $T$ stays in that same column space, so the minimizing
+transformed matrix can be attained with no increase in rank by applying
+the inverse square root on the range. The gain from each retained component
+is exactly $\xi_{hi}$. Pooling these gains gives the stated minimum for
+unconstrained synthesis. Conditional expectation and addition over time
+prove the trajectory bound. ∎
+
+This oracle sees the current write and the conditional law of the probe.
+It can reconstruct an arbitrary real matrix afresh for each read. A policy
+that has to commit its state one write earlier, use discrete factors, or
+limit transfers is more constrained. The oracle is also a relaxation of
+a pre-write oracle that must average over the unknown next write before
+choosing the matrix. Neither oracle sees the realized question. Nonlinear
+address lookup and retained label dictionaries are outside the bound.
+
+The [trajectory evaluator](bench/risk.py) integrates over probes on each
+fixed sequence of writes. It reconstructs the eligible address set using
+only the write history and the task's sampling rule. Each eligible key
+$u$ is chosen uniformly and paired with the value of its latest write.
+For a unit key the query is $q=(u+\sigma w)/\|u+\sigma w\|$, with $w$
+uniform on the unit sphere. Put $a=\mathbb E[u^\top q]$ and
+$b=\mathbb E[(u^\top q)^2]$. Rotation symmetry gives
+
+$$
+\mathbb E[q\mid u]=a u,\qquad
+\mathbb E[qq^\top\mid u]=b uu^\top+
+\frac{1-b}{d-1}(I-uu^\top).
+$$
+
+The axial coordinate $x=u^\top w$ has density proportional to
+$(1-x^2)^{(d-3)/2}$. Integrate the first two powers of
+$(1+\sigma x)/\sqrt{1+2\sigma x+\sigma^2}$ by Gauss-Jacobi quadrature,
+checking 32 and 64 nodes against each other. Averaging over the eligible
+keys gives the query moment $C$ and the cross moment $F=\mathbb E[qy^\top]$.
+Then $J=A^\top(F-CD)$ and $e=\mathbb E\|y\|^2-2\langle F,D\rangle+
+\langle D,CD\rangle$. We compute in FP64 using unit-normalized active keys.
+The continuous law idealizes floating-point sampling.
+
+For the unit-rate delta update, $A=\alpha P$ with
+$P=I-kk^\top$ and $\alpha>0$. Absorb $\alpha$ into $S$.
+The implementation uses a Cholesky factor $LL^\top=PCP+kk^\top$,
+whitens $P(F-CD)$ with $L^{-1}$ and compares it with $L^\top P(\alpha S)$.
+The extra term makes the factorization nonsingular without changing the
+quadratic on the range of $P$. For an inactive write $k=0$ and $P=I$.
+As a numerical check, each decoded state also predicts the actual sampled
+read and the largest coordinate discrepancy is recorded.
+
+For every policy we report the unrestricted linear error, the relaxed
+pooled bound, the best use of the occupied slot count, the best use of
+the actual per-head widths, and the error of the decoded factors. These
+quantities increase weakly in that order. Consecutive gaps isolate the
+cost of the rank limit, unused slots, allocation across heads, and the
+remaining error at fixed widths. The last includes the writing rule,
+previous compression and rounding. A single sampled error can fall below
+a conditional expectation. These are squared errors with no implication
+of a matching bound on top-1 recall.
+
 ### Forecast error with packed actions
 
 Fix the actual action menu, including rotations, caps and rounding.
@@ -658,7 +761,7 @@ deferrals below the floor. Otherwise consume all ordinary offers before
 selecting the remaining deferrals. Subtract the new base cost of each
 head. Each remaining cost list is $(0)$, $(0,a)$ or $(0,a,b)$.
 
-**Proposition 5.** For any such real-valued lists, a minimum-cost
+**Proposition 6.** For any such real-valued lists, a minimum-cost
 allocation of exactly $K$ removals can be found in $O(H\log H)$ comparisons
 and $O(H)$ auxiliary space, including backtracking.
 
