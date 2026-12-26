@@ -11,22 +11,29 @@ namespace wigra {
 struct VectorCode {
   int d, bits, stride;
   Codec codec;
+  bool unit;
 
-  VectorCode(int dim, int precision)
-      : d(dim), bits(precision), codec(dim, std::max(4, precision)) {
+  VectorCode(int dim, int precision, bool normalized)
+      : d(dim), bits(precision), codec(dim, std::max(4, precision)),
+        unit(normalized) {
     if (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 &&
         bits != 32)
       throw std::invalid_argument("invalid cache precision");
-    stride = bits >= 4 ? codec.stride : 4 + (d * bits + 7) / 8;
+    if (unit && bits != 1)
+      throw std::invalid_argument("sign cache requires one bit");
+    stride = bits >= 4 ? codec.stride : (unit ? 0 : 4) + (d * bits + 7) / 8;
   }
 
   void pack(uint8_t *dst, const float *x) const {
     if (bits >= 4)
       return codec.pack(dst, x);
-    float scale = std::sqrt(dot(x, x, d) / d);
-    std::memcpy(dst, &scale, 4);
-    dst += 4;
-    std::fill_n(dst, stride - 4, 0);
+    float scale = 0;
+    if (!unit) {
+      scale = std::sqrt(dot(x, x, d) / d);
+      std::memcpy(dst, &scale, 4);
+      dst += 4;
+    }
+    std::fill_n(dst, stride - (unit ? 0 : 4), 0);
     for (int i = 0; i < d; ++i) {
       int q = x[i] < 0;
       if (bits == 2 && std::abs(x[i]) > .9816f * scale)
@@ -38,9 +45,11 @@ struct VectorCode {
   void unpack(float *x, const uint8_t *src) const {
     if (bits >= 4)
       return codec.unpack(x, src);
-    float scale;
-    std::memcpy(&scale, src, 4);
-    src += 4;
+    float scale = 1 / std::sqrt(float(d));
+    if (!unit) {
+      std::memcpy(&scale, src, 4);
+      src += 4;
+    }
     for (int i = 0; i < d; ++i) {
       int q = src[i * bits / 8] >> (i * bits % 8);
       float level = bits == 1 ? .797885f : ((q & 2) ? 1.51042f : .452781f);
@@ -62,7 +71,7 @@ class CacheMemory {
   };
   int h, d, e, per, stride;
   float gain;
-  bool sink, heavy, latest, replace, pool;
+  bool sink, heavy, latest, replace, pool, hamming;
   VectorCode key, value;
   std::vector<int> counts;
   std::vector<uint8_t> storage, candidates, remove;
@@ -80,6 +89,34 @@ class CacheMemory {
       value.pack(fresh + key.stride, v);
     }
     std::fill_n(y, e, 0.f);
+    if (hamming) {
+      // One word per address. Ties go to the most recent match.
+      uint64_t query = 0, incoming = 0;
+      uint8_t sign[8];
+      key.pack(sign, q);
+      std::memcpy(&query, sign, 8);
+      if (writing)
+        std::memcpy(&incoming, fresh, 8);
+      int best = 65, match = -1, duplicate = -1;
+      for (int j = 0; j < n; ++j) {
+        uint64_t old;
+        std::memcpy(&old, slot(begin + j), 8);
+        if (writing && old == incoming) {
+          duplicate = j;
+          continue;
+        }
+        int cost = std::popcount(query ^ old);
+        if (cost <= best) {
+          best = cost;
+          match = j;
+        }
+      }
+      if (writing && std::popcount(query ^ incoming) <= best)
+        std::copy_n(v, e, y);
+      else if (match >= 0)
+        value.unpack(y, slot(begin + match) + 8);
+      return duplicate;
+    }
     auto logit = [&](const float *x) {
       return gain * dot(q, x, d) / std::sqrt(std::max(dot(x, x, d), 1.e-24f));
     };
@@ -167,8 +204,14 @@ public:
               const std::string &policy, float temperature)
       : h(heads), d(dim), e(width), per(size), gain(temperature),
         sink(policy == "sink"), heavy(policy == "heavy" || policy == "pool"),
-        latest(policy == "tova"), replace(policy == "map" || policy == "pool"),
-        pool(policy == "pool"), key(d, bits), value(e, bits) {
+        latest(policy == "tova"),
+        replace(policy == "map" || policy == "sign" || policy == "hamming" ||
+                policy == "pool"),
+        pool(policy == "pool"), hamming(policy == "hamming"),
+        key(d, bits, policy == "sign" || hamming),
+        value(e, bits, policy == "sign" || hamming) {
+    if (hamming && d != 64)
+      throw std::invalid_argument("Hamming addresses are 64 bits");
     stride = key.stride + value.stride;
     if (h < 1 || h > 1024 || per < 1 || !(gain > 0 && gain <= 1024) ||
         static_cast<int64_t>(h) * per * (stride + 4) > 800000000)
@@ -182,9 +225,11 @@ public:
       mass.resize(total);
     candidates.resize(h * stride);
     remove.resize(total);
-    attention.resize(pool ? total : per);
-    tmp.resize(std::max(d, e));
-    added.resize(h);
+    if (!hamming) {
+      attention.resize(pool ? total : per);
+      tmp.resize(std::max(d, e));
+      added.resize(h);
+    }
     if (pool)
       victims.reserve(total);
   }

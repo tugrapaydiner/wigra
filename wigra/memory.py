@@ -30,7 +30,8 @@ def memory(
     """Build a streaming recurrence from a persistent state budget in bytes.
 
     WIGRA and write_energy allocate dynamically. Fixed and spectral use
-    equal quotas unless supplied. Rebase recycles a fixed-quota subspace. no_rotation restricts planes to their axes.
+    equal quotas unless supplied. Rebase recycles a fixed-quota subspace.
+    no_rotation restricts planes to their axes.
     The relative exponent scales scores by inverse post-write state energy
     raised to this power. Static weights can encode per-head sensitivity.
 
@@ -91,12 +92,28 @@ def matrix(heads, key_dim, value_dim, *, budget, bits=32, policy="gated"):
     raise ValueError("budget cannot hold one key coordinate")
 
 
-def subspace(basis, key_dim, core, *, budget, bits=8, residual=True, **kwargs):
+def reflectors(frame, core):
+    """QR reflectors in order of application, rounded once to FP16."""
+    import numpy as np
+
+    raw, tau = np.linalg.qr(
+        frame[:, :core, :].transpose(0, 2, 1).astype(np.float64), mode="raw"
+    )
+    vectors = np.triu(raw, 1) + np.eye(core, frame.shape[-1])
+    vectors[tau == 0] = 0
+    return vectors.astype(np.float16)
+
+
+def subspace(
+    basis, key_dim, core, *, budget, bits=8, residual=True, compact=False, **kwargs
+):
     """Retain calibrated value directions and allocate rank in their complement.
 
     Each input basis has shape [heads, value_dim, value_dim], with
     orthonormal rows in decreasing calibration importance. Only the core
     coefficient matrix is carried for the first core directions.
+    Compact mode constructs a new complement using rounded Householder
+    vectors for the calibrated core. It saves static frame storage.
     """
     import numpy as np
 
@@ -116,7 +133,11 @@ def subspace(basis, key_dim, core, *, budget, bits=8, residual=True, **kwargs):
     cell = None
     if residual:
         cell = memory(h, key_dim, e - core, budget=available, bits=bits, **kwargs)
-    state = SubspaceMemory(h, key_dim, e, core, bits, frame.ravel().tolist(), cell)
+    if compact:
+        frame = reflectors(frame, core)
+    state = SubspaceMemory(
+        h, key_dim, e, core, bits, frame.ravel().tolist(), cell, compact
+    )
     if state.state_bytes > budget:
         raise ValueError("allocated state exceeds budget")
     return state
@@ -139,7 +160,9 @@ def associative(
 
     The query is unit norm. A current write participates before eviction.
     The map and pool policies replace exact packed key matches. Pool shares slots and
-    decayed heavy-hitter scores across all heads.
+    decayed heavy-hitter scores across all heads. The sign and Hamming
+    policies require unit vectors and store only their signs. Hamming
+    lookup compares 64-bit addresses with a single population count.
     """
     from ._native import CacheMemory
 
@@ -147,6 +170,8 @@ def associative(
         raise ValueError("invalid cache dimensions or precision")
 
     def stride(n):
+        if policy in ("sign", "hamming"):
+            return (n + 7) // 8
         return row_bytes(n, bits) if bits >= 4 else (n * bits + 7) // 8 + 4
 
     unit = (

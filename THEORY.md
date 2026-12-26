@@ -120,12 +120,13 @@ the order within a head. The nondecreasing marginal costs give the same
 exchange argument as in Proposition 1. The previous allocation itself is
 feasible, so a solution exists when starting within the limits. ∎
 
-With diagonal weights this costs $O((R+H)(d_k+d_v)+H\log H)$ per token,
-including a comparison sort of at most $2H$ offers. Time does not grow with
-context length. This differs from sorting all singular values or storing a
-dense matrix per head. The FP64 specification in [reference.py](wigra/reference.py)
-prioritizes transparency. Its optional SVD oracle explicitly constructs the
-candidate truncations.
+There are at most $2H$ offers. A total order on (cost, head, removal
+index) makes partial selection unambiguous even at ties. The native
+implementation uses `nth_element` for an average of $O(H)$ comparisons.
+With diagonal weights the expected work per token is
+$O((R+H)(d_k+d_v))$, independent of context length. The FP64
+[reference](wigra/reference.py) sorts the offers in $O(H\log H)$.
+Its optional SVD oracle explicitly constructs the candidate truncations.
 
 ## Limits of the bounds
 
@@ -136,6 +137,26 @@ candidate set**, by applying the two inequalities to the selected and optimal
 actions. For the restricted solver this comparison fixes the candidate
 rotations and donation order. It cannot charge their approximation error
 to calibration alone.
+
+**Allocation stability.** Keep the list of legal offers fixed, with mandatory
+removals already applied. If each forecast differs by at most $\eta$ from
+its true marginal, optimizing the forecast incurs at most $2m\eta$ excess
+loss where $m$ counts selected offers absent from a true optimum. Subtract
+the common terms in the two sums. Each of the remaining sums contains $m$
+terms and changes by at most $m\eta$. The forecast optimum has the smaller
+forecast sum. In particular, a true gap greater than $2\eta$ at the selection
+boundary protects the decision. This assumes the order within each chain
+is preserved. Without fixed candidates, changing the metric can also change
+the rotation itself.
+
+**No uniform spectral approximation.** In three dimensions take $C=I$,
+$V=I$ and $B=[e_1,e_1+\delta e_2,e_3]$ for $\delta>0$, with $e_3$ the
+innovation. This is feasible under a unit gated delta write with key and
+value $e_3$ and no decay. At rank two either innovation plane costs one.
+Replacing the middle column by $e_1$ already gives rank two at cost
+$\delta^2$. The optimal spectral cost is no larger. Thus the ratio can
+diverge even if the forecast is exact. The empirical oracle comparison
+holds incoming factors fixed for this reason.
 
 On identical open-loop inputs, let $E_t$ be dense minus compressed state after
 reduction, $D_t=M_t-N_t$. Then $E_t=A_t E_{t-1}+D_t$ and
@@ -205,9 +226,18 @@ Hc P_b(d_k) + R[P_b(d_k)+P_b(d_v-c)] + 4H
 $$
 
 bytes with an adaptive complement. A core-only variant omits the pool and
-counts. The native implementation charges the full FP32 frame to static
-configuration and two dense frame transforms per head to computation.
-These cost $O(Hd_v^2)$ in addition to the pool update. Pooling read covariances
+counts. The full-frame version uses $4Hd_v^2$ static bytes and two frame
+transforms per head, costing $O(Hd_v^2)$ in addition to the pool update.
+The compact version constructs a different orthogonal completion from a
+thin QR factorization of $E$. It stores $c$ half-precision Householder
+vectors per head and one FP32 multiplier per reflector. For each rounded
+vector $z$ recompute the multiplier $-2/(z^\top z)$, treating a zero
+vector as identity. Thus each map is still a reflection in exact arithmetic.
+Application in reverse order inverts the transform. This uses
+$Hc(2d_v+4)$ static bytes and $O(Hcd_v)$ work. The axis change can affect
+a finite-precision trajectory, so each variant needs its own fitted quotas.
+
+Pooling read covariances
 across three layers follows the [shared basis method](https://arxiv.org/abs/2612.02307).
 A second variant fits each layer separately. The uncentered covariance
 uses readouts before normalization, gating and projection.
@@ -239,4 +269,7 @@ uses readouts before normalization, gating and projection.
   A pooled variant replaces those keys and compares decayed attention mass
   across heads. These controls use explicit packed pairs, counts and any
   persistent scores. They are adaptations to an associative stream, where
-  the current write can be absent.
+  the current write can be absent. For unit inputs the sign variant stores
+  one bit per coordinate and decodes at levels $\pm0.797885/\sqrt{d}$.
+  A nearest-neighbor control ranks these keys by Hamming distance with a population count
+  per 64-bit key. It charges the packed value signs as well as the address.

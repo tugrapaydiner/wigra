@@ -433,7 +433,9 @@ public:
       int need = total - capacity;
       if (need > int(offers.size()))
         throw std::logic_error("no feasible allocation");
-      std::sort(offers.begin(), offers.end());
+      // The total ordering also orders both offers of the same head.
+      if (need < int(offers.size()))
+        std::nth_element(offers.begin(), offers.begin() + need, offers.end());
       for (int i = 0; i < need; ++i)
         ++plans[offers[i].head].drops;
       total = capacity;

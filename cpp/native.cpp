@@ -100,9 +100,9 @@ PYBIND11_MODULE(_native, m) {
   common(dense);
   auto sub = py::class_<SubspaceMemory>(m, "SubspaceMemory");
   sub.def(py::init<int, int, int, int, int, std::vector<float>,
-                   const RankMemory *>(),
+                   const RankMemory *, bool>(),
           "heads"_a, "key_dim"_a, "value_dim"_a, "rank"_a, "bits"_a, "basis"_a,
-          "residual"_a);
+          "residual"_a, "compact"_a = false);
   common(sub);
   auto periodic = py::class_<PeriodicMemory>(m, "PeriodicMemory");
   periodic.def(py::init<int, int, int, int, int, int>(), "heads"_a, "key_dim"_a,

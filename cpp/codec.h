@@ -1,9 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -58,27 +60,31 @@ struct Codec {
       return;
     }
     int limit = bits == 8 ? 127 : 7;
-    float mag = 0;
+    // IEEE-754 magnitude bits sort as unsigned integers. A single SIMD
+    // maximum catches NaN and infinity before converting any coordinate.
+    static_assert(std::numeric_limits<float>::is_iec559);
+    uint32_t peak = 0;
     for (int j = 0; j < d; ++j)
-      mag = std::max(mag, std::abs(a[j]));
-    if (!std::isfinite(mag))
+      peak = std::max(peak, std::bit_cast<uint32_t>(a[j]) & 0x7fffffffu);
+    if (peak >= 0x7f800000u)
       throw std::overflow_error("nonfinite factor");
+    float mag = std::bit_cast<float>(peak);
     float scale = mag / limit;
     std::memcpy(target, &scale, 4);
     target += 4;
     float inv = scale > 1.e-30f ? 1 / scale : 0;
     auto quant = [&](float x) {
-      if (!std::isfinite(x))
-        throw std::overflow_error("nonfinite factor");
       return static_cast<int>(std::nearbyint(x * inv)) + limit;
     };
     if (bits == 8) {
       for (int j = 0; j < d; ++j)
         target[j] = static_cast<uint8_t>(quant(a[j]));
     } else {
-      for (int j = 0; j < d; j += 2)
-        target[j / 2] = static_cast<uint8_t>(
-            quant(a[j]) | ((j + 1 < d ? quant(a[j + 1]) : 0) << 4));
+      for (int j = 0; j + 1 < d; j += 2)
+        target[j / 2] =
+            static_cast<uint8_t>(quant(a[j]) | (quant(a[j + 1]) << 4));
+      if (d % 2)
+        target[d / 2] = static_cast<uint8_t>(quant(a[d - 1]));
     }
     if (unit || bits == 4) {
       // Restore unit norm for basis vectors. For 4-bit coefficients, fit
