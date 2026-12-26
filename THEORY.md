@@ -820,6 +820,41 @@ factor slots as the online allocator.
   A nearest-neighbor control ranks these keys by Hamming distance with a population count
   per 64-bit key. It charges the packed value signs as well as the address.
 
+### A local scale fit can shorten memory
+
+The full-matrix INT4 control and the channel-aligned group-of-64
+control choose different scales. Both group the key coordinates of
+one value column. At 2,304 bytes per head neither carries a delayed
+write. For a group $x$, form the integer vector $u$ by rounding
+$7x/\lVert x\rVert_\infty$ to nearest, using zeros for a zero group.
+The [row codec](cpp/codec.h) refits the scale as
+$\langle x,u\rangle/\lVert u\rVert^2$ when $u\ne0$ and stores FP32.
+The [channel-aligned codec](cpp/periodic.h) keeps the peak scale
+$\lVert x\rVert_\infty/7$ rounded to FP16.
+
+An exact example separates scale choice from scale precision. Start
+one column at $\mathbf 1\in\mathbb R^d$ with $d>1$. Apply only the
+diagonal decay $\operatorname{diag}(1,\lambda,\ldots,\lambda)$ at
+each subsequent step, with $13/14<\lambda<1$. Probe the first coordinate.
+For either scale rule, starting from a positive constant column gives
+an integer vector of all sevens after decay. In exact scale arithmetic
+both decoded columns stay constant across coordinates. Their levels
+after $t$ rounds of decay and compression are
+
+$$
+c_t^{\rm fit}=\left(\frac{1+(d-1)\lambda}{d}\right)^t,\qquad
+c_t^{\rm peak}=1.
+$$
+
+Indeed the refitted level is the arithmetic mean of the decayed column,
+while the peak level copies its maximum. The refit minimizes instantaneous
+squared error for those integer codes, yet the squared error on the probe
+tends to one. The peak rule has zero error on this probe and can have
+large errors on the decaying coordinates. For $d=64$, $\lambda=0.98$ and
+$t=128$ the refit retains only about 0.07846 of the first coordinate.
+This gives a mechanism for selective loss in a recurrence. Isolating the
+cause of a checkpoint's perplexity also requires measuring its full trajectory.
+
 ### Mixed-width dual-axis control
 
 The supplemental [STEPQuant](https://arxiv.org/abs/2609.38169) comparison
@@ -1310,6 +1345,100 @@ corrections $e_i r_i^\top$ at unit cost, including the row index and scale.
 It ranks the reduction in these single-row losses summed over observations.
 The approach treats different errors as additive. They can interact in a
 shared softmax, so this is a proxy for a whole block.
+
+### Simultaneous errors in keys and values
+
+The single-row calculation does not control the interaction of several
+writes. For a fixed query and unchanged mask, let $z$ be the original
+attention logits on the visible rows and $d$ their perturbation. Write
+$p=\operatorname{softmax}(z)$, $p'=\operatorname{softmax}(z+d)$,
+$y=V^\top p$ and $y'=(V+E)^\top p'$. Let $D_V$ and $D_E$ be the
+Euclidean diameters of the rows of $V$ and $E$. The linearized change is
+
+$$
+g=E^\top p+\sum_i p_i d_i(v_i-y).
+$$
+
+**Finite perturbation bound.** Put $h=\max_i d_i-\min_i d_i$,
+$K=\mathrm{KL}(p\Vert p')$ and $T=\tfrac12\lVert p-p'\rVert_1$.
+For $s=(\exp(h)-1)/h$ with $s(0)=1$,
+
+$$
+\begin{aligned}
+\lVert y'-y-g\rVert &\le D_V K+D_E T,\\
+K &\le \log s-1+1/s\le h^2/8,\qquad T\le\tanh(h/4).
+\end{aligned}
+$$
+
+Common logit shifts drop out. The bounds on $K$ and $T$ in terms of $h$
+are individually sharp for two rows.
+
+*Proof.* Along $p(t)=\operatorname{softmax}(z+td)$ set
+$f(t)=\log\sum_i p_i\exp(td_i)$ and $u(t)=V^\top p(t)$.
+Then $f''(t)=\operatorname{Var}_{p(t)} d$ and
+
+$$
+u''(t)=\sum_i p_i(t)(v_i-u(t))(d_i-f'(t))^2.
+$$
+
+Since $u(t)$ is a convex combination, $\lVert u''(t)\rVert\le D_V f''(t)$.
+Integrate against $1-t$ on $[0,1]$. The integral of $(1-t)f''(t)$
+equals $f(1)-f'(0)=K$. The remaining term $E^\top(p'-p)$ is $T$ times
+a difference of two convex combinations of the rows of $E$ and has norm
+at most $D_E T$. This proves the first inequality. The coefficient of
+$D_V K$ cannot decrease uniformly. With two scalar values zero and one,
+$E=0$ and a fixed nonzero logit increase on the second row, the ratio of
+the remainder to $K$ tends to one as its original probability tends to zero.
+Indeed $u''(t)/f''(t)=1-2p_2(t)$ tends to one uniformly.
+
+Shift $d$ into $[0,h]$. The secant bound $\exp(d_i)\le1+s d_i$ gives
+$K\le\log(1+s x)-x$ for $x=\mathbb E_p d$. Its maximum occurs at
+$x=1-1/s$. A distribution on zero and $h$ with this mean attains the
+bound. Since $f''(t)\le h^2/4$, integration also bounds that maximum
+by $h^2/8$. For total variation let $A=\{i:p'_i>p_i\}$ and $a=p(A)$.
+The odds of $A$ increase by at most $\exp(h)$. Thus
+
+$$
+T=p'(A)-a\le\frac{a\exp(h)}{1-a+a\exp(h)}-a.
+$$
+
+The maximum over $a$ occurs at $a=1/(1+\exp(h/2))$ and equals
+$\tanh(h/4)$. Put this mass on the logit increased by $h$, with the
+remaining mass on an unchanged row, for equality. The case $h=0$
+follows directly. ∎
+
+**Consequence for pricing.** With $b=D_V K+D_E T$, replacing the squared
+read change by $\lVert g\rVert^2$ incurs an absolute error of at most
+$2b\lVert g\rVert+b^2$. An additive price based on separate changes
+$g_j$ with $g=\sum_j g_j$ must also allow for
+$2|\sum_{i<j}\langle g_i,g_j\rangle|$. Even with no key error, equal
+probabilities and opposite value errors can cancel exactly. These
+statements apply to one read at a fixed query. They do not control changes
+to later queries, an eviction that changes the mask, or the calibration
+of the prices.
+
+### Output fidelity and token loss
+
+Apply the same logit notation to the **output vocabulary**. At a fixed
+teacher-forced history, let $c$ be the observed token. The difference in
+negative log likelihood satisfies the exact identity
+
+$$
+-\log p'_c+\log p_c
+=\mathrm{KL}(p\Vert p')-\left(d_c-\sum_i p_i d_i\right).
+$$
+
+Both terms share the same log-normalizer change, which cancels on
+subtraction. The parenthesized quantity is the increase in the observed
+token's logit relative to the dense distribution's mean logit change.
+Equivalently, it is the initial slope of the log probability of $c$
+along $z+td$. It vanishes in expectation if $c$ is drawn from $p$
+independently of the perturbation at this history. On actual text it can
+exceed the divergence. The [language score tables](bench/bolt_eval.py)
+give its sum as the compressed KL sum plus the dense loss sum minus the
+compressed loss sum, without retaining logits or text. The divergence
+in this identity is at the vocabulary output, distinct from $K$ inside
+an attention read.
 
 ### How the cache comparisons spend the budget
 
