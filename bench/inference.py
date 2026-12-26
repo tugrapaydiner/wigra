@@ -240,12 +240,22 @@ def paired_time(rows, target, control):
 
 def assess(plan, name, rows, timing=None):
     endpoint = plan["primary"][name]
-    spec = plan["suites"][name]
+    methods = [endpoint["method"], *endpoint["controls"]]
+    values = matrix(rows, plan["suites"][name], methods, endpoint["metric"])
+    return assess_values(plan, name, values, timing)
+
+
+def assess_values(plan, name, values, timing=None):
+    """Evaluate a paired matrix ordered by target, then named controls."""
+    endpoint = plan["primary"][name]
     stats = plan["inference"]
     controls = endpoint["controls"]
     target = endpoint["method"]
     metric = endpoint["metric"]
-    values = matrix(rows, spec, [target, *controls], metric)
+    require(
+        values.ndim == 2 and values.shape[1] == 1 + len(controls),
+        "different number of controls",
+    )
     x, threshold = contrasts(values, endpoint)
     pairs = sum(len(item["controls"]) for item in plan["primary"].values())
     tail = stats["alpha"] / (2 * pairs)

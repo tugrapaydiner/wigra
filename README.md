@@ -1023,10 +1023,113 @@ python -m bench.suite "$DATA" "$OUT" paper_rwkv paper_causal paper_adaptive pape
 python -m bench.report "$OUT" transfer.json paper_rwkv paper_causal paper_adaptive paper_bolt paper_qa
 ```
 
-### Run the complete comparison
+### Depth experiment
+
+This follow-up uses [128 papers](bench/loop_cost.py) from the QASPER
+validation partition, outside the test partition used above. Among the
+209 rows from index 64 onward with at least 8,192 body characters, take
+the first 128 in a NumPy permutation seeded with 411907. Rows below 64
+are excluded from scoring. The per-channel gates use the first 128
+content tokens of each of the 12 WikiText training passages used for
+Bolt calibration. They regress the hidden state after layer 29 for each
+order independently.
+
+Across 133,248 overlapping windows of 16 natural-text tokens, none
+match the 12 WikiText calibration passages. The QASPER test passages
+share 608 windows and no paper IDs. Of the 4,096 windows ending on
+scored tokens, 14 occur in those test passages. Keep all 128 papers
+and repeat the mean loss comparison after dropping the two affected
+papers. The [overlap check](bench/loop_tasks.py) cannot measure
+contamination of the pretrained checkpoint.
+
+The [two workloads](bench/loop_tasks.py) share the same paper IDs.
+
+* **Lookup.** In a 1,024-token prompt, eight files map to eight bins.
+  Each bin maps to a single letter. Four letters are superseded by later
+  assignments. All inserted facts precede the final 512 background
+  tokens. Each prompt branches into eight direct bin questions and eight
+  corresponding two-hop file questions. Score the last position against
+  the 26 space-prefixed uppercase letters using the tied head and softcap
+  in FP32. Positions 0–3 in each response mask correspond to updated bins.
+  A stale answer is the superseded letter. This is constrained retrieval.
+* **Natural text.** Use an unmodified 1,024-token prefix, followed by
+  32 teacher-forced inputs and the full softcapped vocabulary. The first
+  scored target follows the first suffix input.
+
+Each [configuration](bench/loop_eval.py) uses the same dense prefill.
+The global prefix cap is 1,228,800 bytes, including metadata. Report
+dense KV separately. The eligible codecs are `guarded`, its prior-only
+control `guardrate` and the KIVI group size with the best relevant
+observed primary score, 32 on lookup and 64 on text loss. The four
+folded schedules also admit `visits`, which prices the repeated read
+using the same probe count. Relative to `guarded`, `moved` counts
+reassigned bit planes and `flips` counts directions crossing zero
+precision. The temporary copy of the last source's observation tensor
+in `visits` adds 1,310,720 workspace bytes during allocation. It is
+released before decoding. All six-component vectors are in key then value order for
+layers 4, 9 and 14.
+
+At 35 decoder calls the target is `visits_anchor`. At 40 the target is
+`guarded_cycle`. Each must beat every other eligible configuration at
+or below its cap, including ordinary single-pass decoding. The paired
+orders control for matrix products, attention dimensions, interpolation
+and gate storage. The 35-call cap allows one channel mix. The 40-call
+cap allows ten. The [product bounds](bench/loop_cost.py) count each
+standalone configuration, including cache reconstruction and attention,
+excluding common dense prefill and scalar operations. The lookup cost
+covers all 16 branches together, so it is repeated on the two answer
+rows. Quality evaluation reuses identical hidden states. Timing executes
+each schedule separately.
+
+The [statistical plan](bench/loop_cost.py) has four endpoints. At each
+cap, test a one percentage point increase in two-hop recall and a 0.5%
+relative decrease in natural-text perplexity. Both must pass to support
+that cap. Use a separate 99% family level across 96 contrasts, with the
+same paired interval rules as the primary analysis and 500,000 resamples
+of whole papers. Direct recall, obsolete letters, choice loss and
+timings are descriptive. The two caps and this family leave the original
+study unchanged.
+
+An [additional implementation](bench/loop_replica.py) uses the
+independent NumPy allocator and captures the stock decoder's inputs
+to replay the middle layers. It runs the entire question prefix through
+all 35 layers. Every sixteenth selected paper, starting with the first
+in index order, is evaluated on all 13 schedules for `guarded` and
+`visits` combined. The two implementations share the trained model,
+tokenizer, calibration and examples. This numerical check is outside
+the product cap.
+
+After fitting the Bolt transforms and responses above, run the following
+in a fresh output directory. Use an idle machine for timing.
+
+```sh
+python -m bench.assets "$DATA" papers
+python -m bench.anchor "$DATA" --threads 2
+mkdir "$DATA/depth"
+python -m bench.loop_eval "$DATA" "$DATA/depth/ledger.csv" ledger
+python -m bench.loop_eval "$DATA" "$DATA/depth/text.csv" text
+python -m bench.loop_replica "$DATA" "$DATA/depth/replica.csv"
+python -m bench.loop_timing "$DATA" "$DATA/depth/timing.csv"
+python -m bench.loop_report "$DATA/depth" --output "$DATA/depth/summary.json"
+```
+
+The timing workload is validation row 0, excluded from quality analysis.
+After one warm-up, each of 15 rounds permutes the stages of the same
+four-thread workload. Report the median answer time, the median sum of
+separately timed stages and the paired time ratio to the corresponding
+stock decoder. Use `guarded` as the stock comparator for `visits`. The
+stages have prebuilt inputs, so the sum estimates a batch cost and does
+not measure end-to-end service latency. Timing intervals describe
+variation on one machine and prompt. Weight storage counts unique
+parameter tensors, including addressable file-backed weights. It differs
+from resident memory. It excludes 35 BF16 scalar buffers, one per layer.
+Static bytes count numerical tables and gates.
+
+### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
-protocol. Use `--all` to include the follow-up and all supplementary runs.
+protocol. Use `--all` for the 68 suites including the book and scientific
+paper follow-ups. The [depth experiment](#depth-experiment) runs separately.
 Use a fresh output directory. This example assumes that both checkpoints,
 all four datasets and the original fitted arrays are ready from the
 reproduction commands above. The first two commands add the supplementary
