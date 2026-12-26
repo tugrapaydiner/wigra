@@ -274,3 +274,15 @@ python -m bench.report "$CLEAN" "$CLEAN/packet.json" \
   stream_primary rwkv_primary rwkv_ledger rwkv_pg packet_stream packet_language \
   packet_ledger packet_pg time_packet_stream time_packet memory_packet
 ```
+
+[Pricing replay](THEORY.md#separating-the-sources-of-residual-error)
+measures how much forecast loss comes from transfer limits, candidate
+selection and rounding on the same incoming states. The choices are
+causal. Later readouts are used only for evaluation. To compare against
+the original replay, run
+
+```sh
+python -m bench.suite "$DATA" "$OUT" pricing
+python -m bench.evidence "$OUT" pricing --export "$CLEAN"
+python -m bench.report "$CLEAN" "$CLEAN/pricing.json" replay pricing
+```

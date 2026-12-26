@@ -41,6 +41,7 @@ FIELDS = {
     "ledger": "split article task seed length total method budget tokens matched correct answers choice_nll state shifts",
     "forecast": "split article count fixed_sse causal_sse cross prediction_ss",
     "replay": "split article layer method budget decisions transfers changed stay static causal hindsight",
+    "pricing": "split article layer method budget decisions revised triples nonconvex spectral limited menu unrounded forecast_packet forecast_plane forecast_stay hindsight future_plane future_packet future_unanchored future_stay",
     "bolt_eval": "task split seed unit length obs method budget tokens correct matched answers nll_sum choice_nll kl_sum agree global_bytes prefix_bytes retained decode_bytes encode_products read_products ranks bitplanes",
     "timing": "mode threads length budget trial method prefill_ns encode_ns batch_ns state workspace static step_ns",
     "footprint": "model method length steps weight_arrays payload state workspace static ready_rss prefill_peak carried_rss encoded_peak decoded_rss peak_rss",
@@ -86,7 +87,7 @@ def dimensions(spec):
             units = sorted(RWKV)[: opts.get("count")]
         if runner == "ledger":
             strata = ["records", "overwrite"]
-        elif runner == "replay":
+        elif runner in ("replay", "pricing"):
             strata = [3, 11, 19]
     return sorted(map(int, units)), list(strata), methods
 
@@ -301,6 +302,32 @@ def validate(row, runner, opts):
             row["budget"] == opts["budget"]
             and 0 <= row["changed"] <= row["decisions"] <= 27,
             "replay settings",
+        )
+    elif runner == "pricing":
+        require(
+            row["budget"] == opts["budget"]
+            and 0 < row["decisions"] <= 27
+            and 0 <= row["revised"] <= row["decisions"]
+            and 0 <= row["nonconvex"] <= row["triples"] <= 32 * row["decisions"],
+            "invalid price sample",
+        )
+        eps = 1e-8 * (1 + row["forecast_packet"])
+        require(
+            0 <= row["spectral"] <= row["limited"] + eps
+            and row["limited"] <= min(row["menu"], row["forecast_packet"]) + eps
+            and row["menu"] <= row["unrounded"] + eps
+            and row["forecast_packet"]
+            <= min(row["forecast_plane"], row["forecast_stay"]) + eps,
+            "invalid causal lower bounds",
+        )
+        require(
+            0
+            <= row["hindsight"]
+            <= min(
+                row["future_" + k] for k in ("plane", "packet", "unanchored", "stay")
+            )
+            + 1e-7,
+            "invalid future lower bound",
         )
     elif runner == "forecast":
         require(

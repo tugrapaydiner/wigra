@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .evidence import dimensions, read, require
+from .evidence import FIELDS, dimensions, read, require
 from .inference import assess, intervals, matrix, service
 from .suite import catalog, protocol
 
@@ -118,6 +118,11 @@ def summary(rows, runner):
                 )
             }
         )
+    elif runner == "pricing":
+        fields = FIELDS[runner].split()
+        result.update(
+            {k: sum(r[k] for r in rows) for k in fields[fields.index("decisions") :]}
+        )
     elif runner == "forecast":
         result.update(
             {
@@ -168,7 +173,7 @@ def describe(rows, spec):
         return {m: rows[0, "", m] for m in methods}
 
     def group(parts):
-        if methods == [""] or runner == "replay":
+        if methods == [""] or runner in ("replay", "pricing"):
             return summary(
                 [rows[u, s, methods[0]] for u in units for s in parts], runner
             )
@@ -323,6 +328,43 @@ def analyze(directory, names):
                     for i, m in enumerate(methods)
                 },
             }
+    if "pricing" in tables:
+        units, layers, methods = dimensions(specs["pricing"])
+        data = tables["pricing"]
+        if "replay" in tables:
+            for key, row in data.items():
+                other = tables["replay"][key]
+                for k, m in (
+                    ("decisions", "decisions"),
+                    ("future_plane", "causal"),
+                    ("future_stay", "stay"),
+                    ("hindsight", "hindsight"),
+                ):
+                    require(
+                        math.isclose(row[k], other[m], rel_tol=1e-7, abs_tol=1e-10),
+                        "different replay trajectories",
+                    )
+        results = {}
+        for prefix, cols in (
+            ("forecast", ["plane", "stay"]),
+            ("future", ["plane", "unanchored", "stay"]),
+        ):
+
+            def loss(u, name, p=prefix):
+                batch = [data[u, l, methods[0]] for l in layers]
+                return sum(r[p + "_" + name] for r in batch) / sum(
+                    r["decisions"] for r in batch
+                )
+
+            diff = np.array(
+                [[loss(u, c) - loss(u, "packet") for c in cols] for u in units]
+            )
+            ci = intervals(diff, 0.025, 100000, 38172, bounded=False)["envelope"]
+            results[prefix + "_packet_advantage"] = {
+                c: {"mean": float(diff[:, i].mean()), "interval_95": ci[:, i].tolist()}
+                for i, c in enumerate(cols)
+            }
+        extra["pricing"] = results
     if {"stream_primary", "packet_stream"} <= tables.keys():
         base = specs["stream_primary"]
         y = matrix(tables["stream_primary"], base, ["wigra4", "wigra8"], "recall")

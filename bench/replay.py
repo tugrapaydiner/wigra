@@ -45,10 +45,10 @@ def exact(loss, removals):
     return float(prev[-1])
 
 
-def losses(snapshot, q, cell):
+def losses(snapshot, q, cell, *, unrounded=False):
     """Pre-packing candidate uses the current incoming represented state.
 
-    The error of each action includes INT8 re-encoding in the residual.
+    The error includes INT8 re-encoding unless unrounded is requested.
     Core errors are excluded because all actions use the same fixed core.
     """
     s = snapshot
@@ -61,6 +61,8 @@ def losses(snapshot, q, cell):
         return (q @ a.swapaxes(1, 2)) @ b
 
     def packed(a, b):
+        if unrounded:
+            return read(a, b)
         return read(decode(encode(a)), decode(encode(b, unit=True)))
 
     def loss(candidate):
@@ -81,20 +83,36 @@ def losses(snapshot, q, cell):
     donated = packed(x, u)
     first = np.where(s["grow"][:, None, None], reduced, donated)
     action = np.stack((loss(full), loss(first), loss(donated)), axis=1)
-    # Confirm that the packet retained by the online algorithm matches the
-    # scored action even when the rotation and donation affect the same slot.
-    occupied = np.arange(cell.count.max()) < cell.count[:, None]
-    a = np.zeros((*occupied.shape, cell.d))
-    b = np.zeros((*occupied.shape, cell.m))
-    a[occupied], b[occupied] = decode(cell.x), decode(cell.u)
-    if not np.allclose(
-        loss(read(a, b)), action[ids, s["chosen"]], rtol=1e-7, atol=1e-11
-    ):
-        raise ArithmeticError("intervention lost the online state")
+    if not unrounded:
+        # Confirm that the packet retained by the online algorithm matches the
+        # scored action even when the rotation and donation affect the same slot.
+        occupied = np.arange(cell.count.max()) < cell.count[:, None]
+        a = np.zeros((*occupied.shape, cell.d))
+        b = np.zeros((*occupied.shape, cell.m))
+        a[occupied], b[occupied] = decode(cell.x), decode(cell.u)
+        if not np.allclose(
+            loss(read(a, b)), action[ids, s["chosen"]], rtol=1e-7, atol=1e-11
+        ):
+            raise ArithmeticError("intervention lost the online state")
     remaining = s["count"][:, None] - np.arange(3)
     valid = (remaining >= cell.floor) & (remaining <= cell.maximum)
     valid &= remaining >= s["previous"][:, None] - 1
     return np.where(valid, action, np.inf)
+
+
+def checkpoints(cell, inputs, gate):
+    """Yield after a saturated allocation, before computing any future probes."""
+    for t, row in enumerate(zip(*inputs, strict=True)):
+        sample = (
+            t >= 64
+            and t % HORIZON == 0
+            and t + HORIZON < len(gate)
+            and cell.count.sum() == cell.capacity
+            and cell.count.min() >= cell.floor
+        )
+        cell.step(*row, gate[t], capture=sample)
+        if sample:
+            yield t
 
 
 def compare(cell, inputs, gate, scale):
@@ -108,17 +126,7 @@ def compare(cell, inputs, gate, scale):
         "causal": 0.0,
         "hindsight": 0.0,
     }
-    for t, row in enumerate(zip(*inputs, strict=True)):
-        sample = (
-            t >= 64
-            and t % HORIZON == 0
-            and t + HORIZON < len(gate)
-            and cell.count.sum() == cell.capacity
-            and cell.count.min() >= cell.floor
-        )
-        cell.step(*row, gate[t], capture=sample)
-        if not sample:
-            continue
+    for t in checkpoints(cell, inputs, gate):
         s = cell.last
         loss = losses(s, probes(inputs, scale, t), cell)
         base = s["base"]
@@ -148,7 +156,7 @@ def compare(cell, inputs, gate, scale):
 
 
 @torch.inference_mode()
-def evaluate(args):
+def evaluate(args, analysis=compare):
     torch.set_num_threads(args.threads)
     stats, quotas = calibration(args.data, [args.method], True)
     make = factory(args.method, args.budget, stats, quotas, "numpy", True)
@@ -165,7 +173,7 @@ def evaluate(args):
         weight = (gate.square() * gain).mean(-1) / (
             y.var(-1, correction=0) + float(stats["eps"])
         )
-        result = compare(
+        result = analysis(
             make(i),
             [a.double().numpy() for a in inputs],
             gate.double().numpy(),
@@ -197,7 +205,7 @@ def evaluate(args):
             print(args.split, idx, flush=True)
 
 
-if __name__ == "__main__":
+def arguments():
     parser = argparse.ArgumentParser()
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
@@ -210,4 +218,8 @@ if __name__ == "__main__":
     parser.add_argument("--budget", type=int, default=2304)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--count", type=int)
-    evaluate(parser.parse_args())
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    evaluate(arguments())

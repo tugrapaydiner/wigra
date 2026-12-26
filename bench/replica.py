@@ -219,6 +219,7 @@ class Replica:
             # the alternatives. The scorer only receives these snapshots.
             self.last = {
                 "previous": self.count.copy(),
+                "sensitivity": scale if self.uses_gate else np.ones(h),
                 "count": count,
                 "chosen": drop,
                 "base": base,

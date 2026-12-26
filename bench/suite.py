@@ -15,6 +15,7 @@ RUNNERS = {
     "recurrent",
     "forecast",
     "replay",
+    "pricing",
     "ledger",
     "bolt_eval",
     "timing",
@@ -52,6 +53,10 @@ def catalog():
             "runner": parent["runner"],
             "args": {**parent["args"], "methods": methods},
         }
+    experiments["pricing"] = {
+        "runner": "pricing",
+        "args": experiments["replay"]["args"].copy(),
+    }
     experiments["bolt_replica"] = {
         "runner": "bolt_eval",
         "args": {

@@ -639,6 +639,52 @@ the action menu and exact number of removals. Its use of future reads
 makes it unavailable at inference. It is separate from Proposition 1,
 which is causal and concerns the prescribed metric before packing.
 
+### Separating the sources of residual error
+
+The supplementary [pricing replay](bench/pricing.py) starts from those
+same INT8 states. For each sampled decision it materializes the residual
+target $M_h$ and freezes the forecast metric $\widehat C_h$, including
+the fitted quota multiplier. Its diagnostic quantities are as follows.
+
+| Quantity | Feasible choices |
+| --- | --- |
+| `spectral` | Global SVD optimum with floor, cap and total rank |
+| `limited` | SVD optimum at each width permitted by this write, then exact allocation |
+| `menu` | Best allocation over the actual plane choices before encoding |
+| `unrounded` | Plane allocator's selected action before encoding |
+| `forecast_plane` | Same action after encoding |
+| `forecast_packet` | Exact allocation over the encoded alternatives |
+| `forecast_stay` | Encoded state with incoming widths unchanged |
+
+All seven losses use the same quadratic forecast. The two SVD references
+operate on $\widehat C_h^{1/2}M_h$ itself. This allows a previously rounded
+basis to have nonorthogonal columns. Orthogonality is unnecessary for these
+two lower bounds. By feasible set inclusion,
+
+$$
+L_{\rm spectral}\le L_{\rm limited}\le L_{\rm menu}
+\le L_{\rm unrounded},\qquad
+L_{\rm limited}\le L_{\rm forecast\_packet}
+\le \min(L_{\rm forecast\_plane},L_{\rm forecast\_stay}).
+$$
+
+The signed difference `forecast_plane − unrounded` isolates rounding at
+the selected action. The difference `forecast_plane − forecast_packet`
+measures the avoidable cost of using the pre-encoding prices while keeping
+the same menu. It can be small even if rounding is expensive.
+
+The independent replay uses a dynamic program over explicitly decoded
+alternatives for this calculation. For the `unanchored` intervention it
+divides out the quota multiplier before minimization. All choices are
+computed before evaluating the subsequent sixteen probes. The future
+losses and hindsight bound share those probes, so their scale can differ
+from that of the forecasts. The report checks the common trajectory
+against the separate replay, reports each layer and computes paired
+differences on article means. Pooling layers in raw loss units can give
+one layer much more influence. This is a one-decision intervention on a
+fixed trajectory. Only the full-model runs propagate the policy's own
+effects to later inputs.
+
 ## Attention memory at a block boundary
 
 [NVIDIA Nemotron 3.5 Bolt E2B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16)
