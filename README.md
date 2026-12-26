@@ -600,6 +600,50 @@ original planes. `fixed_matching` keeps widths fixed.
 * `time_matching` measures these seven policies in the same randomized
   rounds. None of these runs changes the original decision rule.
 
+### Routing the same writes through different heads
+
+The transfer gains on the original streams were concentrated in the two
+regimes with uneven address counts. The supplementary [routing
+experiment](bench/routing.py) tests that observation on 128 new paired
+seeds starting at 912743. Its design changes only the head receiving
+each event. It preserves the keys, values, queries, answers and ages at
+each position.
+
+Split eight heads into pairs. Give each pair a two-by-two grid of address
+sets. In each consecutive two steps, use the two possible permutations
+of columns in random order. Each step has one event per row and column.
+Within a 128-step phase, each cell of the busy row serves 40 distinct
+addresses and each cell of the other row serves four. Visit every address
+once before sampling with replacement. Switch the busy row in each new
+phase. Row routing gives 80 and eight distinct addresses to the two heads.
+Column routing gives 44 to each.
+
+Each query uniformly samples an earlier distinct address of the same
+cell, excluding the current address. Add noise of norm 0.20 to the key
+and renormalize. The target is the latest value. Skip the first visit
+to each cell and the first 16 steps of the stream. This leaves 3,920
+probes in both routes. The 64-dimensional vectors, 512 positions, decay, write rate, state and
+arithmetic limits match the primary stream experiment. No routing
+labels enter the memory. For phases two to four, report the mean
+occupied width on busy events minus the mean on other events over
+positions 1–8, 9–32 and 65–128.
+
+For each of the original four- and eight-bit policies and four-bit
+matching, compare with its fixed-width equivalent. Compute two paired
+contrasts per seed. The first is the recall gain under uneven routing.
+The second subtracts the gain under balanced routing from the first.
+Report means and medians of these six contrasts in a separate 99%
+family. Each tail gets $0.01/24$. Use the primary recall envelope with
+200,000 draws and seed 270671 for means. Divide the interaction by two
+to place it in $[-1,1]$ before inverting the bounded bets, then restore
+the original units. Use exact binomial order intervals for medians.
+
+This comparison estimates the effect of routing on the value of rank
+transfer in these streams. Routing also changes within-head interference
+and repetition patterns. It cannot isolate a universal effect of address
+count. The extra update and lookup controls are descriptive. The primary
+decision rule is unchanged.
+
 ### Run the complete comparison
 
 Without suite names, the runner and both analysis commands use the original

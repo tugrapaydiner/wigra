@@ -12,6 +12,7 @@ PROTOCOL = Path(__file__).with_name("protocol.json")
 RUNNERS = {
     "streams",
     "stream_replica",
+    "routing",
     "continuation",
     "oracle",
     "planes",
@@ -97,6 +98,16 @@ def shape_protocol():
             },
         },
         "suites": {"shape_pg": replication, "kivi_pg": replication},
+    }
+
+
+def routing_protocol():
+    """Interactions of rank transfer and address load, separate from primary tests."""
+    return {
+        "pairs": [["wigra4", "fixed4"], ["wigra8", "fixed8"], ["matching4", "local4"]],
+        "alpha": 0.01,
+        "replicates": 200000,
+        "seed": 270671,
     }
 
 
@@ -232,6 +243,16 @@ def catalog():
         "runner": "timing",
         "args": {**control, "methods": methods},
     }
+    pairs = routing_protocol()["pairs"]
+    experiments["routing"] = {
+        "runner": "routing",
+        "args": {
+            "first": 912743,
+            "count": 128,
+            "methods": [m for pair in pairs for m in pair]
+            + ["axis4", "write4", "delta4", "sign1", "hamming1"],
+        },
+    }
     return experiments
 
 
@@ -247,6 +268,7 @@ def command(spec, data, destination):
         "risk",
         "robustness",
         "stream_replica",
+        "routing",
     ):
         args.append(str(data))
     args.append(str(destination))

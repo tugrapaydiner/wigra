@@ -38,6 +38,7 @@ FIELDS = {
     "stream_replica": "seed case method state probes hits alternate_hits same_label rank_entries rank_matches squared_difference",
     "continuation": "split unit mode method length steps full_nll full_correct block_nll single_nll block_kl single_kl layout_kl block_agree single_agree layout_agree block_max single_max",
     "robustness": "seed case method probes hits center safe_10 safe_20 survived max_change roundoff",
+    "routing": "seed case method budget probes hits hot hot_hits far far_hits state products workspace static active_max early_gap middle_gap late_gap",
     "streams": "case seed budget length noise phase heads width rate decay method probes hits far far_hits hot hot_hits cosine_sum error_sum state products workspace static active_max transfers",
     "risk": "seed case method budget probes hits observed capacity free pool occupied widths policy roundoff",
     "planes": "seed case decisions wigra_cost wigra_future star_cost star_future matching_cost matching_future complete_cost complete_future",
@@ -79,6 +80,9 @@ def dimensions(spec):
     ):
         units = range(opts["first"], opts["first"] + opts["count"])
         strata = CASES
+    elif runner == "routing":
+        units = range(opts["first"], opts["first"] + opts["count"])
+        strata = ["balanced", "uneven"]
     elif runner == "timing":
         units = range(opts["rounds"])
     elif runner == "footprint":
@@ -325,6 +329,24 @@ def validate(row, runner, opts):
             row["error_sum"] >= 0 and abs(row["cosine_sum"]) <= row["probes"] + 1e-3,
             "invalid stream error",
         )
+    elif runner == "routing":
+        resource(row, "streams", {"heads": 8, "budget": 2304})
+        require(
+            row["probes"] == 3920
+            and row["hot"] == 1960
+            and 0 <= row["hot_hits"] <= row["hot"]
+            and 0 <= row["hits"] - row["hot_hits"] <= 1960
+            and 0 <= row["far_hits"] <= row["far"] <= row["probes"]
+            and 0 <= row["hits"] - row["far_hits"] <= row["probes"] - row["far"],
+            "invalid routing probes",
+        )
+        require(
+            0 < row["active_max"] <= 8 * 143
+            and all(
+                abs(row[k]) <= 143 for k in ("early_gap", "middle_gap", "late_gap")
+            ),
+            "invalid routed occupancy",
+        )
     elif runner == "robustness":
         require(
             0 <= row["hits"] <= row["probes"] <= 3968 and row["probes"] > 0,
@@ -522,7 +544,10 @@ def read(directory, name):
                 if runner == "bolt_eval":
                     signature += (row["decode_bytes"] - row["prefix_bytes"],)
                 require(
-                    paired.setdefault(index[:2], signature) == signature,
+                    paired.setdefault(
+                        index[:1] if runner == "routing" else index[:2], signature
+                    )
+                    == signature,
                     "unpaired observations",
                 )
                 rows[index] = row

@@ -8,13 +8,14 @@ from pathlib import Path
 import numpy as np
 
 from .evidence import FIELDS, dimensions, read, require
-from .inference import assess, intervals, matrix, paired_time, service
+from .inference import assess, intervals, matrix, median_band, paired_time, service
 from .suite import (
     PIVOT_TABLES,
     catalog,
     parse_runs,
     pivot_protocol,
     protocol,
+    routing_protocol,
     shape_protocol,
 )
 
@@ -44,6 +45,17 @@ def summary(rows, runner):
             label_agreement=ratio(rows, "same_label", "probes"),
             width_agreement=ratio(rows, "rank_matches", "rank_entries"),
             mean_squared_difference=ratio(rows, "squared_difference", "probes"),
+        )
+    elif runner == "routing":
+        result.update(
+            **keep("state", "products", "workspace", "static"),
+            probes=sum(row["probes"] for row in rows),
+            recall=ratio(rows, "hits", "probes"),
+            hot_recall=ratio(rows, "hot_hits", "hot"),
+            other_recall=ratio(rows, "hits", "probes") * 2
+            - ratio(rows, "hot_hits", "hot"),
+            distant_recall=ratio(rows, "far_hits", "far"),
+            **{k: average(rows, k) for k in ("early_gap", "middle_gap", "late_gap")},
         )
     elif runner == "streams":
         result.update(
@@ -446,6 +458,50 @@ def stream_replication(rows, spec):
     return result
 
 
+def routing_effects(rows, spec):
+    """Estimate transfer gain under uneven load and its change across routes."""
+    plan = routing_protocol()
+    units, _, _ = dimensions(spec)
+    contrasts = []
+    for target, fixed in plan["pairs"]:
+
+        def gains(case, a=target, b=fixed):
+            return np.array(
+                [
+                    (rows[u, case, a]["hits"] - rows[u, case, b]["hits"])
+                    / rows[u, case, a]["probes"]
+                    for u in units
+                ]
+            )
+
+        uneven = gains("uneven")
+        contrasts.extend((uneven, uneven - gains("balanced")))
+    # Each contrast contributes two population summaries. Bound the
+    # interaction by two before inverting the same bets as in the primary study.
+    scale = np.tile([1.0, 2.0], len(plan["pairs"]))
+    tail = plan["alpha"] / (4 * len(contrasts))
+    x = np.column_stack(contrasts)
+    bands = intervals(x / scale, tail, plan["replicates"], plan["seed"], bounded=True)
+    median = median_band(x, tail)
+    result = {}
+    for i, (target, fixed) in enumerate(plan["pairs"]):
+        effects = {"control": fixed}
+        for j, name in enumerate(("uneven", "interaction"), 2 * i):
+            effects[name] = {
+                "mean": float(x[:, j].mean()),
+                **{k: (b[:, j] * scale[j]).tolist() for k, b in bands.items()},
+                "median": float(np.median(x[:, j])),
+                "median_interval": median[:, j].tolist(),
+                "positive_seeds": int(np.sum(x[:, j] > 0)),
+            }
+        result[target] = effects
+    return {
+        "units": len(units),
+        "family_coverage": 1 - plan["alpha"],
+        "effects": result,
+    }
+
+
 def retention(tables, specs):
     """When do per-request state savings cover the extra shared tables?"""
     result = {}
@@ -525,6 +581,8 @@ def analyze(directory, names):
     retained = retention(tables, specs)
     if retained:
         extra["retained_bytes"] = retained
+    if "routing" in tables:
+        extra["routing"] = routing_effects(tables["routing"], specs["routing"])
     if "stream_replica" in tables:
         extra["stream_replication"] = stream_replication(
             tables["stream_replica"], specs["stream_replica"]
