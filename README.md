@@ -329,6 +329,10 @@ the core without appending any KV rows.
   layer twice in immediate succession. They match the calls and mixing
   costs of `fold`, `anchor` and `cycle`, respectively.
 
+The [matched experiment](#depth-experiment) rejected both joint quality
+targets. On natural text, repeated layers increased perplexity even
+when they reused the same compressed prefix.
+
 Use `wigra.loop.prime(model, cursor, ids)` for known continuation tokens
 whose logits are unused. It stops after the last KV writer. Call
 `wigra.loop.hidden(model, cursor, next_ids, "cycle")` for scored tokens.
@@ -1376,6 +1380,31 @@ scored tokens, 14 occur in those test passages. Keep all 128 papers
 and repeat the mean loss comparison after dropping the two affected
 papers. The [overlap check](bench/loop_tasks.py) cannot measure
 contamination of the pretrained checkpoint.
+
+**Neither selected loop met the joint quality target.** Both increased
+natural-text perplexity. These tests reuse frozen Bolt layers and leave
+open how a model trained with a repeated core would perform. The
+[paired results](results/depth/summary.json) compare each path with the
+strongest other policy at or below its call limit.
+
+| Calls | Test | Selected path | Leading alternative | Gain [99%] | Decision |
+| ---: | --- | --- | --- | ---: | --- |
+| 35 | Two-hop | `visits_anchor` 101/1,024 | `kivi32_stock` 589/1,024 | −47.66 [−54.49, −33.73] | Refuted |
+| 35 | Text PPL | `visits_anchor` 41,268.93 | `guarded_stock` 41.80 | −6.895 [−7.433, −6.357] | Refuted |
+| 40 | Two-hop | `guarded_cycle` 486/1,024 | `kivi32_stock` 589/1,024 | −10.06 [−19.11, 0.53] | Refuted |
+| 40 | Text PPL | `guarded_cycle` 539.35 | `guarded_stock` 41.80 | −2.558 [−2.933, −2.182] | Refuted |
+
+Gains are percentage points for two-hop recall and nats of loss
+avoided per token for text. Lower perplexity is better. Pairing each
+half step with its repeat gave 59.63 perplexity at 40 calls.
+The [second implementation](results/depth/replica.csv) matched rank and
+precision totals on 312 of 312 rows. It changed the hit indicator on
+13 of 1,664 lookup predictions.
+
+For 16 answers, the median [time ratios](results/depth/timing.csv) to
+ordinary guarded decoding were 1.016 [0.986, 1.091] for the folded
+path and 1.138 [1.043, 1.191] for the cyclic path. These are answer
+times alone with 95% intervals over repeated rounds on one prompt.
 
 The [two workloads](bench/loop_tasks.py) share the same paper IDs.
 
