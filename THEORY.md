@@ -1971,6 +1971,75 @@ over recorded answers. They have no sampling guarantee. They exclude the
 cost of choosing a path and do not assume regrouping a BF16 batch gives
 identical outputs.
 
+### When is it enough to recognize an update?
+
+This exploratory bound uses the [recorded two-hop answers](results/paired/pairs.csv).
+Fix one codec. On each paper choose four of eight questions for paired
+visits and send the rest through ordinary decoding. This assigns
+$4\cdot40+4\cdot35=300$ decoder calls to the eight final tokens. Hold
+the recorded answers fixed, ignoring the cost of choosing a schedule
+and any numerical changes from regrouping.
+
+Let $d_{ij}\in\{-1,0,1\}$ be the paired hit indicator minus the ordinary
+one on question $j$ of paper $i$. Use the four updated records as the
+reference selection, with $H_0$ hits. A swap takes the extra visits from
+one updated record and assigns them to one unchanged record in the same
+paper. If $q$ is the number of unchanged records selected in total, the
+selection differs from the reference on exactly $2q$ questions.
+
+**Sharp bounds at a fixed number of swaps.** On each paper sort the
+four updated gains as $u_{i1}\ge\cdots\ge u_{i4}$ and the unchanged
+gains as $s_{i1}\le\cdots\le s_{i4}$. Across $n$ papers, sort the
+$M=4n$ differences $s_{ik}-u_{ik}$ in increasing order
+$b_1,\ldots,b_M$. Then the
+attainable minimum and maximum hit counts are
+
+$$
+H_{\min}(q)=H_0+\sum_{j=1}^q b_j,\qquad
+H_{\max}(q)=H_0+\sum_{j=1}^q b_{M+1-j}.
+$$
+
+*Proof.* For a fixed number of swaps on one paper, removing the largest
+updated gains and adding the smallest unchanged ones minimizes hits.
+The resulting marginal changes are nondecreasing. The globally smallest
+$q$ changes therefore form a feasible set of prefixes, breaking ties in
+favor of earlier changes within each paper. This attains the lower bound.
+Reversing both lists on each paper gives the reversed marginal changes
+and proves the upper bound. Five counters suffice to pool the changes
+in linear time. The bounds apply to any selector of these answers.
+Attaining an extreme may require the labels. ∎
+
+There are 4,096 questions on 512 papers. A sample gain strictly above
+one point over 2,338 ordinary KIVI-32 hits requires 2,379 hits. The
+table gives the number of marginal changes of each size.
+
+| Codec | $H_0$ | $-2$ | $-1$ | $0$ | $+1$ | $+2$ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guarded | 2,333 | 10 | 167 | 1,779 | 91 | 1 |
+| Prior only | 2,335 | 10 | 171 | 1,770 | 97 | 0 |
+| KIVI-32 | 2,396 | 21 | 228 | 1,681 | 115 | 3 |
+
+For guarded allocation, even the best 44 swaps give only 2,378 hits.
+At least 45 are needed. For KIVI-32, every selection within eight
+swaps retains at least 2,380 hits. At nine swaps the range is
+2,378 to 2,408 despite agreement with the reference on 4,078 questions.
+
+**Uniform errors within record types.** Suppose every updated record
+has the same probability $\epsilon$ of losing its paired visits and
+every unchanged record has probability $\epsilon$ of receiving them.
+The swap choices can be dependent. Conditional on the recorded answers,
+the expected count for KIVI-32 is $2396-(58+91)\epsilon$, by linearity
+of expectation. The expected gain clears one point for
+$\epsilon<17.04/149$, about 11.44%. If the error probabilities vary
+with the individual gains, the same overall error rate can give very
+different hit counts, as the nine-swap calculation shows.
+
+These are finite-sample diagnostics chosen after the experiment.
+Update status comes from the construction of the questions. A model
+would need to infer it without access to their evaluation order. The
+calculation establishes neither a working selector nor a population
+gain. The [replication decision](results/paired/summary.json) is unchanged.
+
 ### Interleaving two passes
 
 Represent layers 20 through 24 by the letters $a$ through $e$. In a

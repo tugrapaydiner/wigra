@@ -1810,6 +1810,26 @@ python -m bench.paired_depth "$DATA/paired" --data "$DATA" --run pairs.csv
 python -m bench.paired_depth "$DATA/paired" --output "$DATA/paired/summary.json"
 ```
 
+#### What could a selector recover?
+
+As an exploratory calculation, assign paired visits to four of eight
+two-hop questions on each paper. If those four were always the updated
+records, guarded allocation would score 2,333 and KIVI-32 would score
+2,396. Ordinary KIVI-32 scored 2,338. These counts combine the recorded
+answers and assume update status is known.
+
+One swap moves paired visits from an updated record to an unchanged
+one on the same paper. Even with the labels, guarded allocation needs
+at least 45 swaps to beat ordinary KIVI-32 by one percentage point.
+For KIVI-32, nine swaps can already erase that margin. The
+[sharp bounds](THEORY.md#when-is-it-enough-to-recognize-an-update)
+apply to this fixed set of answers. There is no new inference run or
+change to the statistical decisions.
+
+```sh
+python -m bench.paired_limits results/paired --swaps 9
+```
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
