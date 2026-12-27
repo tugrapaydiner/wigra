@@ -206,7 +206,7 @@ remains open.
 
 ## Verify the results
 
-To recompute the reported statistics from all **83 tables**, use a fresh
+To recompute the reported statistics from all **84 tables**, use a fresh
 checkout and Python 3.12. This check requires no model weights or compiler.
 
 ```sh
@@ -218,8 +218,9 @@ The [checker](bench/archive.py) covers the 68 main tables plus
 [recurrent drift](results/numerics), [projection order](results/projection),
 [CPU builds](results/portable), [looped depth](results/depth),
 [depth selection](results/routing),
-[order sensitivity](results/interleaving) and
-[predicted gains](results/benefit). It rejects unlisted data tables and
+[order sensitivity](results/interleaving),
+[predicted gains](results/benefit) and
+[paired reads](results/paired). It rejects unlisted data tables and
 inconsistent digests for shared fits. Use `--history` in a full Git clone
 to check the recorded revisions. Omit `--complete` to check only the main
 comparison. [Rerunning inference](#reproduction) requires the original inputs.
@@ -1775,6 +1776,31 @@ family level. The combined interval may be wider.
   afterwards. This compares read orders within record types. A
   correction also changes the number and positions of the writes,
   so the difference cannot isolate a specific cause of interference.
+
+On the new records, paired guarded decoding answered
+2,288 of 4,096 two-hop questions correctly. The leading alternative,
+`kivi32_stock`, answered 2,338. The overall effect against
+the strongest control was −1.22 [−3.77, 1.38] percentage points.
+The one-point target was **unresolved**.
+
+| Paired minus ordinary with guarded KV | Recall change in points [99%] |
+| --- | ---: |
+| Updated files | +2.39 [−0.89, 5.81] |
+| Unchanged files | −2.20 [−4.44, 0.04] |
+| Difference of those changes | +4.59 [−0.08, 9.17] |
+| Direct questions | −3.83 [−6.29, −1.29] |
+
+With guarded KV, pairing answered 49 more updated questions and
+45 fewer unchanged questions correctly. The intervals did not establish the
+predicted split. The difference of the two changes was +4.59
+[−0.08, 9.18] points for `guardrate` and +7.28 [2.36, 12.07] for
+KIVI-32. The latter reflects 58 more correct updates and 91 fewer
+correct unchanged answers, a net loss of 33.
+See the [paired answers](results/paired/pairs.csv) and [all contrasts](results/paired/summary.json).
+
+Replaying interrupted batches from the original seeds reproduced
+all 742 previously written rows byte for byte.
+The analysis counts each paper once.
 
 After preparing the same background data and fits as above, run
 
