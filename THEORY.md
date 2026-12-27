@@ -2041,6 +2041,49 @@ the long answer to exactly the omitted items and the short answer to
 the rest gives zero hits, versus $n$ for hindsight and $n/2$ in
 expectation for uniform assignment. These are existence examples.
 
+### Predicting the value of a pass
+
+The best use of a ceiling can leave part of it unspent. For the fixed
+pair of paths above, write $D_i=l_i-s_i$. Let $X$ contain everything
+available before dispatch, including the other requests. A causal
+policy chooses $a$ in the set of binary vectors with at most $k$ ones.
+If regrouping preserves each prediction, its expected improvement given
+$X$ is
+
+$$
+a^\top v,\qquad v_i=\mathbb E[D_i\mid X].
+$$
+
+This identity uses linearity of expectation and allows arbitrary
+dependence within a group. Take the largest positive $v_i$ up to the
+cap. Dropping a negative entry and exchanging a lower for a higher
+unselected value prove optimality. A predictor $f(X)$ trained on
+individual requests can miss useful group information.
+
+Let $a^*$ and $\hat a$ maximize the scores under $v$ and $f$.
+Since $(a^*-\hat a)^\top f\le 0$, the regret in expected hits obeys
+
+$$
+0\le (a^*-\hat a)^\top v\le
+\min\left\{2k\|v-f\|_\infty,\sqrt{2k}\|v-f\|_2\right\}.
+$$
+
+The two bounds follow from the support size of the difference.
+For example, the second gives expected regret at most
+$\sqrt{2k\,\mathbb E\|D-f\|_2^2}$ by Jensen's inequality and the
+conditional mean decomposition. This can be loose because prediction
+error against $D$ includes outcome noise. The same deterministic bound
+with $D$ in place of $v$ applies to hindsight selection by the realized
+gains. Hindsight uses the answers and is generally a different policy.
+
+Batch arithmetic can change the output even when the logical path is
+unchanged. Let $H(a)$ count the rows whose hit indicator changes after
+dispatch relative to the fixed predictions. For two observed masks,
+the absolute error of their fixed-path hit contrast is at most
+$H(a)+H(b)$ by the triangle inequality. Counting hidden-state changes
+instead gives a weaker bound with a common deterministic output head.
+Neither check controls untried batch assignments.
+
 ### Regrouping without copying the prefix
 
 The shared attention tensors concatenate a common prefix with one

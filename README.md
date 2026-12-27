@@ -1465,6 +1465,63 @@ python -m bench.route_eval "$DATA" "$DATA/routing/timing.csv" --timing
 python -m bench.route_report "$DATA/routing" --output "$DATA/routing/summary.json"
 ```
 
+### Predicting the gain from another pass
+
+The [benefit experiment](bench/benefit.py) asks two questions. Does the
+Fisher selector replicate against its six eligible controls? Can a
+policy trained on paired outcomes beat those seven policies, a forced
+quota and a randomized policy with the same number of passes?
+
+* **Fit.** Use all 209 validation backgrounds from the two preceding
+  experiments. Pair the guarded stock and cycle answers for each
+  question. Before dispatch, collect 12 [probe features](bench/benefit_eval.py)
+  from the same two layers as Fisher. They measure uncertainty,
+  disagreement between layers and movement of the leading answer.
+  Regress the difference of the two hit indicators on standardized
+  features. Minimize mean squared error plus 1/16 times the squared
+  slope norm. Fit separate regressions for direct and two-hop questions
+  with unpenalized intercepts.
+* **Decide.** In each group of eight, `gain` takes up to four positive
+  predictions in descending order. `quota` always takes four, including
+  predicted losses if needed. `count` takes the same number as `gain`
+  in the independently permuted input order. All three have 208 bytes
+  of fitted coefficients. The cap is 600 decoder calls and
+  259,484,172,480 matrix products, including 192 for scoring. The common
+  prefill, prefix encoding and scalar operations use the same accounting
+  as the original selectors. See the [selection bound](THEORY.md#predicting-the-value-of-a-pass).
+* **Transfer.** Reserve QASPER's training split as new background text.
+  None enters either fit. Keep the first occurrence of each 512-token
+  opening among papers with at least 8,192 body characters. This leaves
+  847 of 888 papers with no shared IDs or such openings among the eligible
+  test and validation passages. Add 1,000,000 to each source index for
+  record and permutation seeds. Questions and answers are generated.
+  This is a follow-up on new contexts for a fixed task, outside QASPER's
+  official question answering evaluation.
+* **Decide each claim separately.** Compare two-hop accuracy at a
+  one percentage point margin. Use a single 99% family over all 15
+  contrasts, 300,000 paired whole-paper resamples and the same interval
+  rules as the original selectors. The two decisions use the actual
+  regrouped outputs. Fixed-path counterfactuals, direct recall, choice
+  losses and counts of rescued and broken answers are descriptive.
+  Measure all 16 final answers in randomized order on each of 31
+  validation papers after warm-up on paper zero. Each ratio pairs the
+  two policies on the same prefix.
+
+Start from the Bolt transforms and the two earlier lookup tables under
+`results`. To use fresh measurements, put the earlier tables at
+`depth/ledger.csv` and `routing/routing.csv` under a common directory
+and supply it with `--base` to evaluation, timing and reporting.
+The fit command collects pre-dispatch features. Evaluation fits the
+coefficients using only the earlier outcomes. Run timing in isolation.
+
+```sh
+python -m bench.benefit_eval "$DATA" prepare
+python -m bench.benefit_eval "$DATA" fit "$DATA/benefit"
+python -m bench.benefit_eval "$DATA" evaluate "$DATA/benefit"
+python -m bench.benefit_eval "$DATA" timing "$DATA/benefit"
+python -m bench.benefit_report "$DATA/benefit" --output "$DATA/benefit/summary.json"
+```
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
