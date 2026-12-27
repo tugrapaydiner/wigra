@@ -1568,6 +1568,52 @@ python -m bench.benefit_eval "$DATA" timing "$DATA/benefit"
 python -m bench.benefit_report "$DATA/benefit" --output "$DATA/benefit/summary.json"
 ```
 
+### Paired layers and updated records
+
+The [paired-layer replication](bench/paired_depth.py) tests whether
+the effect of pairing half steps differs between records with one
+assignment and records with a subsequent correction. This question
+arose from the 128 validation papers. The same layer order also
+competes on overall two-hop recall.
+
+Take the first 512 backgrounds from a permutation of the 847 transfer
+papers seeded with 639017. Generate new files, bins, letters and
+positions by adding 2,000,000 to each source index. The two experiments
+share background texts. Their generated records and their statistical
+decisions are separate. Freeze all choices before scoring either set.
+With a within-paper standard deviation of 0.20, 512 papers give a
+paired Student half-width of about three percentage points at this
+family level. The combined interval may be wider.
+
+* The target is `guarded_pair`. Compare it with ordinary decoding
+  under `guarded`, `guardrate` and KIVI-32, paired decoding under
+  `guardrate` and KIVI-32 and cyclic decoding under `guarded`. Use
+  the 40-call budget of the [depth experiment](#depth-experiment)
+  including the same prefix, precision and product limits. Each of
+  the six overall two-hop comparisons has a one-point recall margin.
+* For each codec, subtract ordinary recall from paired recall on the
+  four updated records and separately on the four unchanged records.
+  Test their difference, updated minus unchanged. For `guarded`, also
+  test those two individual effects and the change in direct recall
+  over all eight bins. The split replicates only if the guarded
+  interval on updates is entirely positive, the interval on unchanged
+  records entirely negative and the difference entirely positive.
+* Use one 99% family for all 12 contrasts. Compute paired Student,
+  whole-paper bootstrap and bounded betting intervals, then take the
+  outer limits. Use 300,000 common resamples. Divide differences of
+  effects by two before applying the bounded procedure and rescale
+  afterwards. This compares read orders within record types. A
+  correction also changes the number and positions of the writes,
+  so the difference cannot isolate a specific cause of interference.
+
+After preparing the same background data and fits as above, run
+
+```sh
+mkdir "$DATA/paired"
+python -m bench.paired_depth "$DATA/paired" --data "$DATA" --run pairs.csv
+python -m bench.paired_depth "$DATA/paired" --output "$DATA/paired/summary.json"
+```
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original
