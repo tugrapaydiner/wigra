@@ -1,0 +1,321 @@
+{
+  "best_fixed_loop": "aabbccddee",
+  "oracle": {
+    "first_cap_below_margin": 3,
+    "first_cap_below_stock": 3,
+    "loop_nll_by_run_cap": [
+      3.9658748780331585,
+      3.747814075919912,
+      3.583252310418047,
+      3.458093592043943,
+      3.3574510977290677,
+      3.271898481199242,
+      3.2010688714273376,
+      3.138201754375639,
+      3.0827714343293264,
+      3.034454971143921,
+      2.9916650028069665,
+      2.954497064844281,
+      2.922138896962837,
+      2.8939361056467225,
+      2.869045058047076,
+      2.8480093936950093,
+      2.830511955579477,
+      2.816170981149331,
+      2.8045082223649778,
+      2.795055473174581,
+      2.7878882175859285,
+      2.7820653014595846,
+      2.777954875584409,
+      2.775123735906943,
+      2.773080608917869,
+      2.771577032658267,
+      2.7706196764950946,
+      2.7700419995966232,
+      2.769742276680026,
+      2.7696506410089405,
+      2.7696064569450005,
+      2.7696037321695823
+    ],
+    "papers_improved": 31,
+    "with_stock_paper_nll": 3.695369575702972,
+    "with_stock_token_nll": 2.5794686372649327
+  },
+  "schedules": {
+    "aabbccddee": {
+      "matched": 1755,
+      "nll": 4.088220423663096,
+      "papers_below_stock": 13,
+      "perplexity": 59.633674545302064
+    },
+    "aabbccdede": {
+      "matched": 1671,
+      "nll": 4.382483434041538,
+      "papers_below_stock": 5,
+      "perplexity": 80.0365522973101
+    },
+    "aabbcdcdee": {
+      "matched": 1682,
+      "nll": 4.21432175347459,
+      "papers_below_stock": 6,
+      "perplexity": 67.64826810489905
+    },
+    "aabbcdcede": {
+      "matched": 1594,
+      "nll": 4.545570756794781,
+      "papers_below_stock": 3,
+      "perplexity": 94.21418525296103
+    },
+    "aabbcdecde": {
+      "matched": 1551,
+      "nll": 4.644636065498189,
+      "papers_below_stock": 6,
+      "perplexity": 104.02550042690459
+    },
+    "aabcbcddee": {
+      "matched": 1749,
+      "nll": 4.090349215353246,
+      "papers_below_stock": 15,
+      "perplexity": 59.76075743463422
+    },
+    "aabcbcdede": {
+      "matched": 1666,
+      "nll": 4.381447376842528,
+      "papers_below_stock": 5,
+      "perplexity": 79.953672792486
+    },
+    "aabcbdcdee": {
+      "matched": 1680,
+      "nll": 4.234273356523303,
+      "papers_below_stock": 6,
+      "perplexity": 69.01151374341545
+    },
+    "aabcbdcede": {
+      "matched": 1581,
+      "nll": 4.5647683901662495,
+      "papers_below_stock": 2,
+      "perplexity": 96.0403475514483
+    },
+    "aabcbdecde": {
+      "matched": 1528,
+      "nll": 4.701252418298676,
+      "papers_below_stock": 4,
+      "perplexity": 110.08495856770605
+    },
+    "aabcdbcdee": {
+      "matched": 1672,
+      "nll": 4.184694323393553,
+      "papers_below_stock": 8,
+      "perplexity": 65.67342301913999
+    },
+    "aabcdbcede": {
+      "matched": 1495,
+      "nll": 4.571005270508543,
+      "papers_below_stock": 4,
+      "perplexity": 96.64121151775575
+    },
+    "aabcdbecde": {
+      "matched": 1415,
+      "nll": 4.7638776923732316,
+      "papers_below_stock": 5,
+      "perplexity": 117.19950954601964
+    },
+    "aabcdebcde": {
+      "matched": 1354,
+      "nll": 5.152773630399833,
+      "papers_below_stock": 3,
+      "perplexity": 172.91041541385783
+    },
+    "ababccddee": {
+      "matched": 1729,
+      "nll": 4.1334455134487476,
+      "papers_below_stock": 11,
+      "perplexity": 62.39252730325922
+    },
+    "ababccdede": {
+      "matched": 1664,
+      "nll": 4.4388070006847276,
+      "papers_below_stock": 5,
+      "perplexity": 84.67386553033188
+    },
+    "ababcdcdee": {
+      "matched": 1664,
+      "nll": 4.264288989683648,
+      "papers_below_stock": 4,
+      "perplexity": 71.11433896507174
+    },
+    "ababcdcede": {
+      "matched": 1561,
+      "nll": 4.617659464107781,
+      "papers_below_stock": 2,
+      "perplexity": 101.25675948538745
+    },
+    "ababcdecde": {
+      "matched": 1537,
+      "nll": 4.705129143203569,
+      "papers_below_stock": 2,
+      "perplexity": 110.512555971462
+    },
+    "abacbcddee": {
+      "matched": 1729,
+      "nll": 4.12656071959368,
+      "papers_below_stock": 12,
+      "perplexity": 61.964442941915514
+    },
+    "abacbcdede": {
+      "matched": 1636,
+      "nll": 4.4342315344340895,
+      "papers_below_stock": 4,
+      "perplexity": 84.28732808514735
+    },
+    "abacbdcdee": {
+      "matched": 1666,
+      "nll": 4.283903255705612,
+      "papers_below_stock": 4,
+      "perplexity": 72.52296393983852
+    },
+    "abacbdcede": {
+      "matched": 1540,
+      "nll": 4.642568518640589,
+      "papers_below_stock": 2,
+      "perplexity": 103.8106450187364
+    },
+    "abacbdecde": {
+      "matched": 1490,
+      "nll": 4.774164270954284,
+      "papers_below_stock": 3,
+      "perplexity": 118.411313483403
+    },
+    "abacdbcdee": {
+      "matched": 1634,
+      "nll": 4.246938766668004,
+      "papers_below_stock": 7,
+      "perplexity": 69.89113147087672
+    },
+    "abacdbcede": {
+      "matched": 1434,
+      "nll": 4.661488719817269,
+      "papers_below_stock": 6,
+      "perplexity": 105.79346180361789
+    },
+    "abacdbecde": {
+      "matched": 1385,
+      "nll": 4.8599202766034075,
+      "papers_below_stock": 3,
+      "perplexity": 129.01391626976
+    },
+    "abacdebcde": {
+      "matched": 1301,
+      "nll": 5.288585868835977,
+      "papers_below_stock": 3,
+      "perplexity": 198.0631400171934
+    },
+    "abcabcddee": {
+      "matched": 1698,
+      "nll": 4.210360575494683,
+      "papers_below_stock": 9,
+      "perplexity": 67.38083130697478
+    },
+    "abcabcdede": {
+      "matched": 1586,
+      "nll": 4.528978277328418,
+      "papers_below_stock": 2,
+      "perplexity": 92.66383595691528
+    },
+    "abcabdcdee": {
+      "matched": 1609,
+      "nll": 4.419472932228447,
+      "papers_below_stock": 3,
+      "perplexity": 83.05249952446022
+    },
+    "abcabdcede": {
+      "matched": 1479,
+      "nll": 4.770441450046132,
+      "papers_below_stock": 2,
+      "perplexity": 117.97130890710643
+    },
+    "abcabdecde": {
+      "matched": 1404,
+      "nll": 4.9559739851298374,
+      "papers_below_stock": 2,
+      "perplexity": 142.02086524185955
+    },
+    "abcadbcdee": {
+      "matched": 1594,
+      "nll": 4.40148915955709,
+      "papers_below_stock": 4,
+      "perplexity": 81.57225236188835
+    },
+    "abcadbcede": {
+      "matched": 1381,
+      "nll": 4.824039666202492,
+      "papers_below_stock": 4,
+      "perplexity": 124.4668812178838
+    },
+    "abcadbecde": {
+      "matched": 1307,
+      "nll": 5.085511920351811,
+      "papers_below_stock": 1,
+      "perplexity": 161.66267647257044
+    },
+    "abcadebcde": {
+      "matched": 1205,
+      "nll": 5.674082476730571,
+      "papers_below_stock": 1,
+      "perplexity": 291.2210138689968
+    },
+    "abcdabcdee": {
+      "matched": 1581,
+      "nll": 4.373414558850734,
+      "papers_below_stock": 5,
+      "perplexity": 79.31399214993027
+    },
+    "abcdabcede": {
+      "matched": 1305,
+      "nll": 5.042509733009226,
+      "papers_below_stock": 2,
+      "perplexity": 154.85818041353343
+    },
+    "abcdabecde": {
+      "matched": 1218,
+      "nll": 5.4265087963917615,
+      "papers_below_stock": 0,
+      "perplexity": 227.35411873735833
+    },
+    "abcdaebcde": {
+      "matched": 1100,
+      "nll": 6.050370924976271,
+      "papers_below_stock": 0,
+      "perplexity": 424.2703733398447
+    },
+    "abcdeabcde": {
+      "matched": 1103,
+      "nll": 6.290371124637851,
+      "papers_below_stock": 0,
+      "perplexity": 539.3534593029758
+    },
+    "stock": {
+      "matched": 1854,
+      "nll": 3.7328103702427216,
+      "papers_below_stock": 0,
+      "perplexity": 41.796406638223644
+    }
+  },
+  "swaps": {
+    "edges": 84,
+    "nats_per_token": {
+      "ab": 0.06168812523885864,
+      "ac": 0.19966149936141409,
+      "ad": 0.33563782188979163,
+      "ae": 0.24000019966157993,
+      "bc": 0.013557214293043752,
+      "bd": 0.04918593153594965,
+      "be": 0.582068334081024,
+      "cd": 0.1610879673756164,
+      "ce": 0.21692242425726535,
+      "de": 0.34234118328021074
+    },
+    "sequences": 768
+  },
+  "tokens": 4096
+}

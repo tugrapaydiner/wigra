@@ -191,6 +191,7 @@ def verify_complete(directory, data=None, *, history=False):
     """Verify the main study and follow-ups as one collection."""
     from . import (
         carry_report,
+        interleave,
         loop_report,
         portability,
         projection_report,
@@ -203,6 +204,7 @@ def verify_complete(directory, data=None, *, history=False):
         "portable": (portability, directory),
         "depth": (loop_report,),
         "routing": (route_report,),
+        "interleaving": (interleave, directory),
     }
     main = json.loads((directory / "manifest.json").read_text())
     require(main["scope"] == "all", "expected the full comparison")
@@ -234,7 +236,7 @@ if __name__ == "__main__":
         "--history", action="store_true", help="check revisions in a full Git clone"
     )
     parser.add_argument(
-        "--complete", action="store_true", help="include all five follow-up archives"
+        "--complete", action="store_true", help="include all follow-up archives"
     )
     args = parser.parse_args()
     check = verify_complete if args.complete else verify

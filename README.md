@@ -206,7 +206,7 @@ remains open.
 
 ## Verify the results
 
-To recompute the reported statistics from all **78 tables**, use a fresh
+To recompute the reported statistics from all **79 tables**, use a fresh
 checkout and Python 3.12. This check requires no model weights or compiler.
 
 ```sh
@@ -216,8 +216,9 @@ OPENBLAS_NUM_THREADS=1 python -m bench.archive results --complete
 
 The [checker](bench/archive.py) covers the 68 main tables plus
 [recurrent drift](results/numerics), [projection order](results/projection),
-[CPU builds](results/portable), [looped depth](results/depth) and
-[depth selection](results/routing). It rejects unlisted data tables and
+[CPU builds](results/portable), [looped depth](results/depth),
+[depth selection](results/routing) and
+[order sensitivity](results/interleaving). It rejects unlisted data tables and
 inconsistent digests for shared fits. Use `--history` in a full Git clone
 to check the recorded revisions. Omit `--complete` to check only the main
 comparison. [Rerunning inference](#reproduction) requires the original inputs.
@@ -1549,6 +1550,15 @@ ten mixes and the same product count. The [runner](bench/interleave_eval.py)
 shares computation across common prefixes only to collect the predictions.
 It also reruns the 35-call reference. The checker requires exact agreement
 with the earlier stock, paired and cyclic scores on every paper.
+
+Of the [42 orders](results/interleaving/summary.json), immediately
+repeating each layer (`aabbccddee`) gave the lowest perplexity at
+59.63. Ordinary decoding scored 41.80. Even with the correct targets in
+hand, choosing one loop per paper could only reach 52.77. Allowing one
+switch within a paper gave 42.43. Two switches gave 35.99, the first
+allowance to clear the 0.5% improvement target. Selecting a loop for
+each token reached 15.95. These hindsight bounds use only the
+[recorded loop predictions](results/interleaving/orders.csv).
 
 For each limit from one to 32 contiguous runs of an order per paper,
 compute the [lowest possible loss](THEORY.md#interleaving-two-passes)
