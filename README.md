@@ -758,7 +758,7 @@ python -m bench.projection_report "$OUT/projection" --books "$CLEAN" \
 
 The [build comparison](bench/portability.py) repeats the complete
 three-policy `pivot_pg` table on 100 books. Both builds use GCC 14.2,
-the same machine, two PyTorch threads and the same measurement
+the same CPU model, two PyTorch threads and the same measurement
 source at `b807261`. The portable build omits `-march=native`
 and `-mprefer-vector-width=256`. Both use `-ffp-contract=fast`.
 The intervention changes code generation for the extension. It cannot
@@ -773,6 +773,25 @@ Student and bootstrap bounds with 250,000 whole-book resamples.
 An interval strictly inside $\pm\log(1.005)$ establishes agreement
 within the chosen factor of 1.005 on the perplexity or ratio scale.
 These follow-up comparisons leave the original quality decision intact.
+
+A fresh native run reproduced the 300 [original rows](results/pivot_pg.csv)
+byte for byte after excluding run time. Switching the build changed all
+300 losses. All nine [aggregate intervals](results/portable/summary.json)
+fell inside the chosen bounds. The last two columns below are in
+millinats per token. The last column subtracts portable loss from native
+loss and reports the simultaneous interval for that mean.
+
+| Policy | Native PPL | Portable PPL | Mean absolute change | Mean change [99%] |
+| --- | ---: | ---: | ---: | ---: |
+| `causal16x8` | 14.8984 | 14.8896 | 4.525 | +0.591 [−1.333, 2.514] |
+| `adaptive16x8` | 14.9059 | 14.8950 | 4.190 | +0.733 [−0.996, 2.462] |
+| `branch16x8` | 14.9076 | 14.9005 | 3.777 | +0.477 [−1.062, 2.017] |
+
+The sign of the live advantage changed on 51 of 100 books against
+`adaptive16x8` and 41 against `branch16x8`. Its mean change against
+`adaptive16x8` was −0.142 [−2.878, 2.593] millinats per token.
+Check the [portable scores](results/portable/pivot_pg.csv) with
+`python -m bench.portability results/portable`.
 
 To repeat the portable build, use absolute paths for `DATA` and a
 new output directory `DEST`. Extract the pinned sources separately to

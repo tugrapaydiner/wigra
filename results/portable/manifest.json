@@ -1,0 +1,26 @@
+{
+  "analysis_revision": "65ef1a2d7115ebec56f1fe2c6e699c04163c80dafc1078e3fe0510f317c53190",
+  "evidence": {
+    "pivot_pg.csv": "bce956aaeda35a1087d22b44a8fa46daf98a2982a83940cfec4cfd3982cfde89",
+    "summary.json": "3cc4f3a40b9ba40ee343a5f0ca0a3a7a18f189160a610e2e36388d26a761c31c"
+  },
+  "fits": {
+    "calibration.npz": "84e72e4d8d45d0e0bdf081221a40915cbeec634ef393ac87822e3139a5108ffb",
+    "forecast.npz": "f30b947cead92cfb105d82acec6d076c5a0af6a71293f267bdfe8a9988594cbc",
+    "quotas-16-compactx8.npz": "0434f57ba342dfe823796c5af91aab533073e075145264cc6783db54d35b46b8"
+  },
+  "measurement_revision": "b807261b1c0979a53b1ba6383abfdedf107a695e6591d51bf9d881aabb8c9470",
+  "protocol": {
+    "alpha": 0.01,
+    "controls": [
+      "adaptive16x8",
+      "branch16x8"
+    ],
+    "perplexity_factor": 1.005,
+    "replicates": 250000,
+    "seed": 259916,
+    "table": "pivot_pg",
+    "target": "causal16x8"
+  },
+  "reference": "52976839953b2ea369559a64411f3f7efb0ac95ea487c58865b3646d1dbd411d"
+}
