@@ -5,6 +5,8 @@ Each head estimates the loss of absorbing its next write. Heads compete for a
 fixed number of factor columns using those estimates.
 
 [Derivation and causal bounds](THEORY.md) · [NumPy reference](wigra/reference.py)
+· [Verify results](#verify-the-results) · [Looped decoding](#depth-experiment)
+· [Reproduce the experiments](#reproduction)
 
 The local spectral oracle measures the cost of a rank decision on the same
 incoming state. Its bound does not imply a recall or throughput advantage.
@@ -198,10 +200,27 @@ from run times. All latency and peak memory trials started afresh.
 
 The [main archive](results) contains 122,358 observations in 68 tables,
 a [recomputed summary](results/summary.json) and [input revisions,
-measurement sources and digests](results/manifest.json). Run
-`python -m bench.archive results` after installing the benchmark
-dependencies. The independent implementations share inputs and
-hardware. External replication remains open.
+measurement sources and digests](results/manifest.json). The independent
+implementations share inputs and CPU architecture. External replication
+remains open.
+
+## Verify the results
+
+To recompute the reported statistics from all **78 tables**, use a fresh
+checkout and Python 3.12. This check requires no model weights or compiler.
+
+```sh
+python -m pip install numpy==2.3.5 scipy==1.17.0 pyarrow==27.0.0
+OPENBLAS_NUM_THREADS=1 python -m bench.archive results --complete
+```
+
+The [checker](bench/archive.py) covers the 68 main tables plus
+[recurrent drift](results/numerics), [projection order](results/projection),
+[CPU builds](results/portable), [looped depth](results/depth) and
+[depth selection](results/routing). It rejects unlisted data tables and
+inconsistent digests for shared fits. Use `--history` in a full Git clone
+to check the recorded revisions. Omit `--complete` to check only the main
+comparison. [Rerunning inference](#reproduction) requires the original inputs.
 
 ## CPU inference
 
@@ -1760,5 +1779,7 @@ verify downloaded files separately, use `bench.assets` in offline mode.
 ```sh
 python -m bench.archive results
 python -m bench.archive results --data "$DATA" --history
+# Include all follow-ups once the depth gate and paper data are available.
+python -m bench.archive results --complete --data "$DATA" --history
 python -m bench.assets "$DATA" rwkv bolt wiki pg squad papers --verify-only
 ```

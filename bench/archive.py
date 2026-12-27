@@ -187,6 +187,45 @@ def verify(directory, data=None, *, history=False):
     print("Reproduced every reported statistic from the paired tables.")
 
 
+def verify_complete(directory, data=None, *, history=False):
+    """Verify the main study and follow-ups as one collection."""
+    from . import (
+        carry_report,
+        loop_report,
+        portability,
+        projection_report,
+        route_report,
+    )
+
+    studies = {
+        "numerics": (carry_report, directory),
+        "projection": (projection_report, directory),
+        "portable": (portability, directory),
+        "depth": (loop_report,),
+        "routing": (route_report,),
+    }
+    main = json.loads((directory / "manifest.json").read_text())
+    require(main["scope"] == "all", "expected the full comparison")
+    files = {directory / k for k in (*main["evidence"], "manifest.json")}
+    for name in studies:
+        folder = directory / name
+        doc = json.loads((folder / "manifest.json").read_text())
+        files.update(folder / k for k in (*doc["evidence"], "manifest.json"))
+        for k, v in doc["fits"].items():
+            if k in main["fits"]:
+                require(main["fits"][k] == v, f"different shared fit {name}/{k}")
+
+    evidence = {p for p in directory.rglob("*") if p.suffix in (".csv", ".json")}
+    require(evidence == files, "missing or unlisted evidence")
+    verify(directory, data, history=history)
+    for name, (module, *reference) in studies.items():
+        module.verify(directory / name, *reference, data=data, history=history)
+    count = sum(p.suffix == ".csv" for p in files)
+    print(
+        f"Verified {count} tables across the main study and {len(studies)} follow-ups."
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -194,5 +233,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--history", action="store_true", help="check revisions in a full Git clone"
     )
+    parser.add_argument(
+        "--complete", action="store_true", help="include all five follow-up archives"
+    )
     args = parser.parse_args()
-    verify(args.directory, args.data, history=args.history)
+    check = verify_complete if args.complete else verify
+    check(args.directory, args.data, history=args.history)
