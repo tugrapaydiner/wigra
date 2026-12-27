@@ -125,6 +125,8 @@ In the [NumPy replay](results/pivot_replica.csv) of 12 books, the
 eight-rotation policy lost 34.42 millinats per token against its fixed-rank
 control. The [native implementation](results/pivot_pg.csv) lost
 0.77 on those books. The sizes of these effects did not replicate.
+[Matching projection order](#does-the-order-of-the-projection-matter)
+reduced the discrepancy. Its live advantage was 0.046 millinats.
 On 32 books the [Bolt implementations](results/bolt_replica.csv)
 matched all rank and bit totals. Their KL scores still differed.
 
@@ -703,6 +705,42 @@ and lets *all* layers evolve freely. Its estimates are descriptive.
 Keep the original NumPy scores in all prior analyses. The NumPy
 implementations use the same packed state allowance. Their temporary
 arrays and the spectral checks are outside the native service budget.
+
+The [ordered replay](results/projection) reduced relative read error
+on all 12 additional books for each policy. Both simultaneous 99%
+intervals for the probability of improvement are [0.607, 1]. The
+original 12 books also improved under both policies. The initial
+failure recurred on the additional books, so the pooled error and
+the median book error convey different information.
+
+| Additional books | Batch, pooled | Ordered, pooled | Batch, median | Ordered, median |
+| --- | ---: | ---: | ---: | ---: |
+| Live prices | 1.49008 | 0.01478 | 0.01812 | 0.01461 |
+| Fixed quotas | 0.01745 | 0.01026 | 0.01730 | 0.01051 |
+
+For the live policy, 118 of 589,824 simultaneous corrections on these
+books increased the residual above the incoming norm. The largest
+ratio was 859.8. The ordered pass had zero such cases on the same
+inputs. The theorem bounds one correction. It cannot rule out future
+amplification through other parts of the recurrence.
+
+On the original 12 books, the mean absolute difference from the
+native per-book loss fell from 40.45 to 3.82 millinats per token
+for live pricing and from 6.79 to 3.45 for fixed quotas.
+
+| Full model | Live perplexity | Fixed perplexity | Fixed minus live loss, millinats |
+| --- | ---: | ---: | ---: |
+| Native | 14.1449 | 14.1340 | −0.772 |
+| NumPy, simultaneous | 14.7170 | 14.2191 | −34.420 |
+| NumPy, ordered | 14.1416 | 14.1423 | +0.046 |
+
+The live advantage is small and changes sign between the native and
+ordered runs. The numerical improvement gives no evidence of a useful
+gain in language modeling. The separate one-rotation NumPy comparisons
+on PG-19 and QASPER retain the original simultaneous correction.
+
+Check all 312 rows and the two intervals with
+`python -m bench.projection_report results/projection`.
 
 Run these commands after generating the original PG-19 tables,
 including the component replay. Use `numpy_ordered` as the engine

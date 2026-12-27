@@ -1,0 +1,187 @@
+{
+  "additional": {
+    "branch16x8": {
+      "books": 12,
+      "decision": "passes",
+      "numpy": {
+        "changed": 0,
+        "expansions": 227,
+        "largest": {
+          "article": 38,
+          "head": 2,
+          "lambda_max": 15.984273920830196,
+          "layer": 3,
+          "max_gain": 177.1559322980859,
+          "rank": 16,
+          "step": 497
+        },
+        "max_book": 0.01853664276787265,
+        "median": 0.017298228609720516,
+        "pooled": 0.01745110809991673
+      },
+      "numpy_ordered": {
+        "changed": 0,
+        "expansions": 0,
+        "largest": {
+          "article": 92,
+          "head": 0,
+          "lambda_max": 0.0,
+          "layer": 3,
+          "max_gain": 1.0,
+          "rank": 0,
+          "step": 0
+        },
+        "max_book": 0.012504112148021863,
+        "median": 0.010505057612883305,
+        "pooled": 0.010257541830785828
+      },
+      "ordered_better": 12,
+      "ties": 0,
+      "win_interval": [
+        0.6069622310029172,
+        1.0
+      ]
+    },
+    "causal16x8": {
+      "books": 12,
+      "decision": "passes",
+      "numpy": {
+        "changed": 210272,
+        "expansions": 118,
+        "largest": {
+          "article": 38,
+          "head": 10,
+          "lambda_max": 35.640676150388884,
+          "layer": 19,
+          "max_gain": 859.8040111581194,
+          "rank": 48,
+          "step": 497
+        },
+        "max_book": 5.169117553679253,
+        "median": 0.018117580036358726,
+        "pooled": 1.4900765387397332
+      },
+      "numpy_ordered": {
+        "changed": 158385,
+        "expansions": 0,
+        "largest": {
+          "article": 92,
+          "head": 0,
+          "lambda_max": 0.0,
+          "layer": 3,
+          "max_gain": 1.0,
+          "rank": 0,
+          "step": 0
+        },
+        "max_book": 0.016535082672223776,
+        "median": 0.014606926154764303,
+        "pooled": 0.014783042529430586
+      },
+      "ordered_better": 12,
+      "ties": 0,
+      "win_interval": [
+        0.6069622310029172,
+        1.0
+      ]
+    }
+  },
+  "language": {
+    "native": {
+      "advantage": -0.0007717432108775846,
+      "nll": {
+        "branch16x8": 2.6485842964935156,
+        "causal16x8": 2.649356039704393
+      }
+    },
+    "numpy": {
+      "advantage": -0.03441990423164354,
+      "nll": {
+        "branch16x8": 2.654585528170703,
+        "causal16x8": 2.6890054324023467
+      }
+    },
+    "numpy_ordered": {
+      "advantage": 4.6068090744810775e-05,
+      "nll": {
+        "branch16x8": 2.6491678098592124,
+        "causal16x8": 2.6491217417684676
+      }
+    }
+  },
+  "original": {
+    "branch16x8": {
+      "books": 12,
+      "numpy": {
+        "changed": 0,
+        "expansions": 130,
+        "largest": {
+          "article": 63,
+          "head": 2,
+          "lambda_max": 7.990725790581572,
+          "layer": 19,
+          "max_gain": 46.54715531792411,
+          "rank": 8,
+          "step": 461
+        },
+        "max_book": 0.04181645619788938,
+        "median": 0.01738626203195269,
+        "pooled": 0.020549613087924995
+      },
+      "numpy_ordered": {
+        "changed": 0,
+        "expansions": 0,
+        "largest": {
+          "article": 67,
+          "head": 0,
+          "lambda_max": 0.0,
+          "layer": 3,
+          "max_gain": 1.0,
+          "rank": 0,
+          "step": 0
+        },
+        "max_book": 0.012966241877281874,
+        "median": 0.009500987958935201,
+        "pooled": 0.010001187702103998
+      },
+      "ordered_better": 12,
+      "ties": 0
+    },
+    "causal16x8": {
+      "books": 12,
+      "numpy": {
+        "changed": 209913,
+        "expansions": 89,
+        "largest": {
+          "article": 9,
+          "head": 10,
+          "lambda_max": 32.979163792674576,
+          "layer": 19,
+          "max_gain": 705.9147902908118,
+          "rank": 48,
+          "step": 511
+        },
+        "max_book": 4.832936572774757,
+        "median": 0.01863066881588999,
+        "pooled": 1.3768578724045908
+      },
+      "numpy_ordered": {
+        "changed": 164396,
+        "expansions": 0,
+        "largest": {
+          "article": 67,
+          "head": 0,
+          "lambda_max": 0.0,
+          "layer": 3,
+          "max_gain": 1.0,
+          "rank": 0,
+          "step": 0
+        },
+        "max_book": 0.01763690635463437,
+        "median": 0.016157464299286557,
+        "pooled": 0.015556426107279992
+      },
+      "ordered_better": 12,
+      "ties": 0
+    }
+  }
+}
