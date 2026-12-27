@@ -9,7 +9,7 @@ fixed number of factor columns using those estimates.
 The local spectral oracle measures the cost of a rank decision on the same
 incoming state. Its bound does not imply a recall or throughput advantage.
 
-## Quality results
+## Results
 
 **The joint superiority hypothesis was refuted.** Explicit sign lookup
 beat WIGRA on the primary streams. In RWKV-7 the leading control used
@@ -21,19 +21,23 @@ paired contrasts. Each row uses the best observed eligible control.
 The interval bounds the advantage over the strongest control, allowing
 its identity to vary. Higher effects favor WIGRA.
 
-| Primary endpoint | WIGRA | Leading control | Effect [95% family interval] | Decision |
-| --- | ---: | ---: | ---: | --- |
-| [Stream recall](results/stream_primary.csv) | 65.87% | `hamming1` 99.79% | −33.91 [−37.24, −27.17] | Refuted |
-| [RWKV perplexity](results/rwkv_primary.csv) | 9.4310 | `adaptive16` 9.4368 | +0.061 [−0.279, 0.401] | Refuted |
-| [RWKV code recall](results/rwkv_ledger.csv) | 76.35% | `branch24` 80.52% | −4.17 [−19.27, 12.19] | Unresolved |
-| [Bolt KL](results/bolt_primary.csv) | 0.005695 | `guardrate` 0.005783 | −0.202 [−23.398, 0.258] | Unresolved |
-| [Bolt record recall](results/bolt_recall.csv) | 60.31% | `kivi32` 66.88% | −6.56 [−27.52, 17.19] | Unresolved |
+| Primary endpoint | WIGRA | Leading control | Effect [95% family interval] | Decision | Time ratio |
+| --- | ---: | ---: | ---: | --- | ---: |
+| [Stream recall](results/stream_primary.csv) | 65.87% | `hamming1` 99.79% | −33.91 [−37.24, −27.17] | Refuted | 11.147× |
+| [RWKV perplexity](results/rwkv_primary.csv) | 9.4310 | `adaptive16` 9.4368 | +0.061 [−0.279, 0.401] | Refuted | 1.020× |
+| [RWKV code recall](results/rwkv_ledger.csv) | 76.35% | `branch24` 80.52% | −4.17 [−19.27, 12.19] | Unresolved | 0.994× |
+| [Bolt KL](results/bolt_primary.csv) | 0.005695 | `guardrate` 0.005783 | −0.202 [−23.398, 0.258] | Unresolved | 0.996× |
+| [Bolt record recall](results/bolt_recall.csv) | 60.31% | `kivi32` 66.88% | −6.56 [−27.52, 17.19] | Unresolved | 1.069× |
 
 Recall effects are percentage points with a one-point target.
 Perplexity effects are relative percent reductions with a 0.5% target.
 KL scores are in nats per token. KL effects are in millinats after
 deducting the 5% target, so a positive lower limit would clear it.
-Coverage for unbounded losses is approximate.
+Coverage for unbounded losses is approximate. The time ratio divides
+the median cost per response token by that of the named control.
+Three rows met the 1.05× service limit. None cleared both targets.
+The stream took 388.33 µs per token against 34.84 µs for Hamming lookup.
+On Bolt, guarded allocation took 880.97 ms per token against 824.11 ms for KIVI-32.
 
 **What transfer achieves.** On [1,536 fresh paired seeds](results/load_replication.csv),
 four-bit WIGRA gained +3.29 [2.70, 3.84] percentage points
@@ -90,10 +94,10 @@ Each follow-up uses the same 100 PG-19 books, scored after fixing its
 own plan. The RWKV-7 variant permits eight rotations per write. The
 Bolt variant refines integer codes using token sensitivity.
 
-| Follow-up | WIGRA | Leading control | Effect [99% family interval] | Decision |
-| --- | ---: | ---: | ---: | --- |
-| [RWKV perplexity](results/pivot_pg.csv) | 14.8984 | `adaptive16x8` 14.9059 | +0.051 [−0.144, 0.245] | Refuted |
-| [Bolt KL](results/shape_pg.csv) | 0.008009 | `shapequota` 0.007497 | −0.887 [−3.452, 0.810] | Unresolved |
+| Follow-up | WIGRA | Leading control | Effect [99% family interval] | Decision | Time ratio |
+| --- | ---: | ---: | ---: | --- | ---: |
+| [RWKV perplexity](results/pivot_pg.csv) | 14.8984 | `adaptive16x8` 14.9059 | +0.051 [−0.144, 0.245] | Refuted | 1.011× |
+| [Bolt KL](results/shape_pg.csv) | 0.008009 | `shapequota` 0.007497 | −0.887 [−3.452, 0.810] | Unresolved | 0.994× |
 
 The same Bolt family also tests a decrease in next-token loss from
 switching from `guarded` to `kivi64`. The estimate in millinats per
@@ -129,14 +133,75 @@ control. The [native implementation](results/pivot_pg.csv) lost
 reduced the discrepancy. Its live advantage was 0.046 millinats.
 On 32 books the [Bolt implementations](results/bolt_replica.csv)
 matched all rank and bit totals. Their KL scores still differed.
+The [component replay](#separating-one-step-errors-from-accumulated-errors)
+isolates how numerical differences propagate in RWKV-7.
 
-The [archive](results) contains 114,610 observations in 45 tables,
+### Replication on scientific papers
+
+On [397 QASPER papers](results/paper_bolt.csv), the live forecast
+competes with a policy that can also move capacity, `adaptive16` for
+RWKV or `guardrate` for Bolt. Each result is a paired mean and an
+approximate 99% family interval in millinats per token.
+
+| Forecast effect | Native | NumPy | Native minus NumPy, unadjusted |
+| --- | ---: | ---: | ---: |
+| RWKV-7 | −1.144 [−2.309, 0.021] | −5.845 [−23.971, 7.969] | +4.700 [−9.305, 23.032] |
+| Bolt | −0.454 [−0.810, −0.151] | −0.438 [−0.712, −0.182] | −0.017 [−0.282, 0.236] |
+
+RWKV reports the reduction in next-token loss, with a target of
+5.013 millinats. Bolt deducts its
+5% divergence target before reporting the difference. Interactions use
+the unadjusted reductions. The seventh contrast in this family measures
+the loss reduction from using KIVI-64 in place of guarded allocation on
+Bolt. It was −34.024 [−57.639, −10.408] millinats. Guarded allocation had
+lower next-token loss than KIVI-64. The intervals rule out the target
+for the live forecast on Bolt and on native RWKV. The NumPy RWKV
+comparison remains unresolved.
+
+On a [derived reading task](results/paper_qa.csv), always answering Yes
+gets 42/58. With cited paragraphs present, dense Bolt
+scored 36/58 and guarded allocation scored
+38/58. Replacing the evidence with equal-length
+text from the same paper gave 27/58 and
+26/58. For guarded allocation, the estimated
+benefits of the cited text were +20.7 [−5.5, 48.4]
+percentage points in accuracy and +2.633 [0.740, 4.527]
+nats in binary loss reduction. These intervals use a separate 99% family
+of ten comparisons. See the [selection rules](#transfer-to-scientific-papers)
+for the limitations of this intervention.
+
+### CPU inference and storage
+
+| Model and policy | State MiB | Shared MiB | Peak GiB | Requests | Step ms | Service ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RWKV-7 `dense` | 12.375 | 0.000 | 3.116 | — | 187.92 | 438.28 |
+| RWKV-7 `causal16` | 2.062 | 2.139 | 3.074 | 1 | 187.27 | 457.16 |
+| Bolt `dense` | 12.410 | 0.000 | 5.075 | — | 317.43 | 823.14 |
+| Bolt `guarded` | 7.582 | 12.017 | 5.127 | 3 | 376.48 | 880.97 |
+
+Both models retained less state per request. For Bolt the cost of
+the shared tables outweighed those savings for one or two requests.
+Bolt’s peak process memory also rose relative to dense decoding.
+
+State includes RWKV token shifts or Bolt local windows and the
+reserved continuation. Shared counts additional numerical tables.
+Requests is the first number of equal-sized states for which storage
+savings cover the shared cost. Peak is process RSS in a fresh run.
+Step is median single-token time. Service amortizes prefill and
+encoding over 24 sequential tokens. The isolated CPU trials use four threads,
+512 prompt tokens for RWKV-7 and 1,024 for Bolt. They establish no
+GPU or batching result.
+
+Five quality and diagnostic runs resumed after interruption on the
+same CPU model. The 94 overlapping rows matched on every field apart
+from run times. All latency and peak memory trials started afresh.
+
+The [main archive](results) contains 122,358 observations in 68 tables,
 a [recomputed summary](results/summary.json) and [input revisions,
 measurement sources and digests](results/manifest.json). Run
 `python -m bench.archive results` after installing the benchmark
 dependencies. The independent implementations share inputs and
-hardware. External replication remains open. Scientific-paper and
-service-cost measurements are separate from this release.
+hardware. External replication remains open.
 
 ## CPU inference
 

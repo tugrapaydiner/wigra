@@ -1,0 +1,2 @@
+model,method,length,steps,weight_arrays,weight_storage,payload,state,workspace,static,ready_rss,prefill_peak,carried_rss,encoded_peak,decoded_rss,peak_rss
+rwkv,packet16,512,24,3054809088,3054809088,1768896,2162112,55244,2242656,443039744,3076325376,3013742592,3076325376,3283496960,3283496960
