@@ -1971,6 +1971,67 @@ over recorded answers. They have no sampling guarantee. They exclude the
 cost of choosing a path and do not assume regrouping a BF16 batch gives
 identical outputs.
 
+### Interleaving two passes
+
+Represent layers 20 through 24 by the letters $a$ through $e$. In a
+shuffle of two ordered passes, the number of visits in every prefix
+satisfies $2\ge n_a\ge n_b\ge n_c\ge n_d\ge n_e$. Conversely, first
+occurrences form one ordered pass and second occurrences form another.
+Choosing the positions of the first visits gives a balanced sequence
+of five first and five second visits with no prefix deficit. Reflection
+at the first deficit leaves $\binom{10}{5}-\binom{10}{4}=42$ distinct
+words. The two extremes are $aabbccddee$ and $abcdeabcde$.
+
+**Order effects.** At fixed keys and values let $T_i(x)=x+h f_i(x)$,
+where $f_i$ is layer $i$'s output minus its input and $h=1/2$. Assume
+$f_i$ and $f_j$ have respective Lipschitz constants $L_i,L_j$ between
+the encountered inputs. Subtracting the two compositions cancels
+$x+h(f_i(x)+f_j(x))$. The remaining difference satisfies
+
+$$
+\lVert T_j(T_i(x))-T_i(T_j(x))\rVert
+\le h^2\left(L_j\lVert f_i(x)\rVert+L_i\lVert f_j(x)\rVert\right).
+$$
+
+A common suffix with Lipschitz constant $K$ multiplies this bound by
+$K$. This local real-arithmetic argument gives no fixed sign for the
+change in loss. The empirical comparison includes rounding.
+
+For each $i<j$, the second visit to $i$ crosses the first visit to $j$
+once on any shortest sequence of adjacent swaps between the extremes.
+The [enumerator](bench/interleave.py) finds 84 directed edges and 768
+such sequences. For an edge $u\to v$, multiply the number of sequences
+reaching $u$ by the number leaving $v$ for the cyclic order. Divide by
+768 to get the probability of that edge under a uniform choice of
+shortest sequence. Weight the observed loss increments by these
+probabilities and group by crossing. The ten contributions sum to
+cyclic loss minus paired loss by telescoping. They depend on the choice
+of weighting and include interactions with other layers.
+
+**A bound on selection.** For one paper let $\ell_{t,w}$ be the measured
+loss at token $t$ under order $w$. Condition on the same teacher-forced
+tokens, chunk boundaries and recorded predictions. The shared cache is
+independent of the chosen word. Let $D_{t,k,w}$ be the minimum cumulative
+loss through token $t$ ending in $w$ with at most $k$ runs of constant
+order. For $k\ge1$, set $D_{1,k,w}=\ell_{1,w}$ and $D_{t,0,w}=+\infty$.
+Extending the last run or starting a new one gives
+
+$$
+D_{t,k,w}=\ell_{t,w}+
+\min\left(D_{t-1,k,w},\ \min_v D_{t-1,k-1,v}\right).
+$$
+
+Computing the inner minima once per step costs $O(TK W)$ operations
+and $O(KW)$ space for $T$ targets, $W$ words and cap $K$. Every causal
+choice of at most $K$ runs, even a randomized one, realizes a trajectory
+in this set. Thus $\min_w D_{T,K,w}$ is a lower bound for its loss on
+this table. The bound includes choices that require future answers.
+For $K=1$ it picks one word per paper. For $K=T$ it reduces to the sum
+of per-token minima. The best globally fixed word instead minimizes
+the loss summed across papers. A 35-call fallback is allowed only in
+the two bounds explicitly including stock. The bounds charge no cost
+for choosing the schedule.
+
 ## Allocating a fixed number of extra passes
 
 The [depth selector](wigra/route.py) observes a common prelude before

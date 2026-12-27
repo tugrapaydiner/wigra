@@ -1406,6 +1406,33 @@ the best achievable hit count when all eight questions of one kind in
 a paper must use the same path. These bounds use the answers and apply
 to the recorded outputs only.
 
+#### Can layer order close the perplexity gap?
+
+This [exploratory analysis](bench/interleave.py) reuses the same 128 text
+passages after examining the paired and cyclic results. With guarded KV
+fixed, interleave two copies of layers 20–24 in every way that preserves
+the ascending order within each copy. Use a half step after each call,
+then apply layers 25–34 normally. All 42 distinct orders use 40 calls,
+ten mixes and the same product count. The [runner](bench/interleave_eval.py)
+shares computation across common prefixes only to collect the predictions.
+It also reruns the 35-call reference. The checker requires exact agreement
+with the earlier stock, paired and cyclic scores on every paper.
+
+For each limit from one to 32 contiguous runs of an order per paper,
+compute the [lowest possible loss](THEORY.md#interleaving-two-passes)
+after seeing all the answers. Report the best single order separately.
+These bounds apply to selectors of the recorded predictions. Changing
+the readout, adapting the layer weights or mixing the output distributions
+changes the question. This reuse of the evaluation sample cannot establish
+a new held-out gain.
+
+```sh
+mkdir "$DATA/interleaving"
+python -m bench.interleave_eval "$DATA" "$DATA/interleaving/orders.csv"
+python -m bench.interleave "$DATA/interleaving" --base "$DATA" \
+    --output "$DATA/interleaving/summary.json"
+```
+
 ### Which questions get another pass?
 
 A separate [routing experiment](bench/route_cost.py) uses the remaining
