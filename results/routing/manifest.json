@@ -1,0 +1,233 @@
+{
+  "evidence": {
+    "routing.csv": "f66d6618f967f5658d69318d5860c2723a821f4507bbadc223eff69845f6b2d1",
+    "summary.json": "46b6d45ab1bb43bd00b377125692ca13bb5488a5f8b3bba9b58300531b68c1ad",
+    "timing.csv": "626f0823db336bad4f731f16fcdc9dc632d309606685b466b938ae621cbf4a82"
+  },
+  "fits": {
+    "response.pt": "1b80ab2e24c7d7d9d53c0e1c506a26888f45bee7f0d6bbd1b1966490de3fe258",
+    "transform.pt": "5e9f16480d22d10f48c36a7f885cd4471726096f2d1240995c992b0bad963c36"
+  },
+  "inputs": {
+    "bolt": {
+      "repository": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16",
+      "revision": "a72c56a64fbff24246ca8ffb44e7e445c1d08631"
+    },
+    "papers": {
+      "repository": "datasets/allenai/qasper",
+      "revision": "06806e4608976fc2fac0a090ac425d5b2b29caf4"
+    },
+    "wiki": {
+      "repository": "datasets/Salesforce/wikitext",
+      "revision": "b08601e04326c79dfdd32d625aee71d232d685c3"
+    }
+  },
+  "measurement_revision": "0aa1334b5b59fcb88f5bc6c27411771c9bb81f4229c287f02a492689c8662f3b",
+  "protocol": {
+    "global_bytes": 1228800,
+    "inference": {
+      "alpha": 0.01,
+      "replicates": 250000,
+      "seed": 24643
+    },
+    "papers": [
+      68,
+      69,
+      70,
+      71,
+      75,
+      83,
+      85,
+      86,
+      87,
+      92,
+      93,
+      101,
+      102,
+      103,
+      104,
+      108,
+      109,
+      113,
+      116,
+      118,
+      126,
+      127,
+      128,
+      130,
+      138,
+      139,
+      141,
+      146,
+      147,
+      148,
+      149,
+      150,
+      153,
+      157,
+      158,
+      163,
+      170,
+      171,
+      174,
+      175,
+      183,
+      184,
+      189,
+      191,
+      197,
+      199,
+      200,
+      201,
+      202,
+      204,
+      208,
+      212,
+      219,
+      223,
+      224,
+      225,
+      226,
+      228,
+      229,
+      230,
+      233,
+      234,
+      236,
+      237,
+      239,
+      244,
+      245,
+      248,
+      249,
+      252,
+      255,
+      257,
+      258,
+      259,
+      261,
+      264,
+      267,
+      272,
+      276,
+      277,
+      279
+    ],
+    "permute_seed": 798123,
+    "primary": {
+      "direct": {
+        "controls": [
+          "stock",
+          "motion",
+          "entropy",
+          "margin",
+          "stable",
+          "lottery"
+        ],
+        "margin": 0.01,
+        "method": "fisher",
+        "metric": "recall",
+        "task": "bin"
+      },
+      "two_hop": {
+        "controls": [
+          "stock",
+          "motion",
+          "entropy",
+          "margin",
+          "stable",
+          "lottery"
+        ],
+        "margin": 0.01,
+        "method": "fisher",
+        "metric": "recall",
+        "task": "file"
+      },
+      "two_hop_loss": {
+        "controls": [
+          "stock",
+          "motion",
+          "entropy",
+          "margin",
+          "stable",
+          "lottery"
+        ],
+        "margin": 0.005,
+        "method": "fisher",
+        "metric": "nll",
+        "task": "file"
+      }
+    },
+    "resources": {
+      "cycle": {
+        "calls": 640,
+        "decode_products": 262216990720,
+        "encode_products": 3725000704,
+        "gather_bytes": 0,
+        "mix_coordinates": 245760
+      },
+      "entropy": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "fisher": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "gather": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 21516288,
+        "mix_coordinates": 122880
+      },
+      "lottery": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "margin": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "motion": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "stable": {
+        "calls": 600,
+        "decode_products": 259484172288,
+        "encode_products": 3725000704,
+        "gather_bytes": 376832,
+        "mix_coordinates": 122880
+      },
+      "stock": {
+        "calls": 560,
+        "decode_products": 256748797952,
+        "encode_products": 3725000704,
+        "gather_bytes": 0,
+        "mix_coordinates": 0
+      }
+    },
+    "timing": {
+      "rounds": 15,
+      "seed": 340561,
+      "threads": 4,
+      "unit": 0
+    }
+  }
+}

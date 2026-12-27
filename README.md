@@ -1557,6 +1557,18 @@ the rows with a seed independent of the answers. Select exactly four
 for `cycle` and send the rest through `stock`. This is a batch policy.
 It assumes all questions in a group are available together.
 
+**The one-point target remains unresolved.** The [Fisher selector](results/routing/summary.json)
+answered 328 of 648 two-hop questions correctly, compared with 360 for
+ordinary decoding. The difference was −4.94 [−16.63, 7.84] percentage
+points at the 99% family level. Uniform allocation had an expected
+337.5 hits. Knowing both outcomes would allow 382 hits at the same
+quota. Regrouping the selected rows reproduced the final hidden
+states exactly on these 81 papers.
+
+On the fixed timing batch, the median ratio of Fisher to ordinary
+answer time was 1.189 with a 95% interval of [1.138, 1.220].
+See the [paired timings](results/routing/timing.csv).
+
 The [selector](wigra/route.py) applies the final norm and the 26-letter
 head after layers 14 and 19. Rank questions by the variance of the
 logit change under the later probability distribution. This is the
@@ -1593,8 +1605,8 @@ exceeds the budget and serves as a reference.
   routed scores enter the comparisons.
 
 Use the Bolt transforms, responses and paper data from the depth study.
-The four-thread
-timer uses one separate paper, one warm-up round and 15 randomized
+The four-thread timer
+uses one separate paper, one warm-up round and 15 randomized
 rounds. It measures the 16 final answers after priming, including
 both probes for each selector. `gather` uses the full-copy Fisher path.
 
