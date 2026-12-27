@@ -190,6 +190,7 @@ def verify(directory, data=None, *, history=False):
 def verify_complete(directory, data=None, *, history=False):
     """Verify the main study and follow-ups as one collection."""
     from . import (
+        benefit_report,
         carry_report,
         interleave,
         loop_report,
@@ -204,6 +205,7 @@ def verify_complete(directory, data=None, *, history=False):
         "portable": (portability, directory),
         "depth": (loop_report,),
         "routing": (route_report,),
+        "benefit": (benefit_report, directory),
         "interleaving": (interleave, directory),
     }
     main = json.loads((directory / "manifest.json").read_text())

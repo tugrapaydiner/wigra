@@ -2145,6 +2145,52 @@ $H(a)+H(b)$ by the triangle inequality. Counting hidden-state changes
 instead gives a weaker bound with a common deterministic output head.
 Neither check controls untried batch assignments.
 
+### When every paper ties
+
+The [fitted selector](results/benefit/summary.json) and ordinary decoding
+had identical two-hop hit indicators on each of 847 papers. Resampling
+those papers can only return zero differences. The bounded part of the
+[planned interval](bench/inference.py) still allows unseen differences.
+Let $n$ be the paper count, $m$ the number of comparisons and $\alpha$
+the family error probability. With all observed differences zero, the
+betting statistic for the upper limit at $0<w<1$ reduces to
+
+$$
+M_n(w) = \frac1{16}\sum_{j=1}^{16}
+\left(1+\frac{jw}{16(1-w)}\right)^n.
+$$
+
+The limit solves $M_n(w)=2m/\alpha$. At $m=15$ and $\alpha=0.01$,
+the threshold is 3,000. For a one-point gain, $M_{847}(0.01)=755.99$,
+$M_{996}(0.01)=2998.66$ and $M_{997}(0.01)=3026.77$. The expression
+increases with $n$. A run of ties therefore requires at least 997
+papers to exclude one point with this rule. The observed half-width
+is 1.175 percentage points.
+
+**Sensitivity to the choice of interval.** Consider an alternative rule
+chosen after observing these ties. For independent differences
+$D_i\in[-1,1]$, put $p_i=\Pr(D_i\ne0)$ and
+$\mu=n^{-1}\sum_i\mathbb E D_i$. Then $|\mu|\le \bar p$ and
+
+$$
+\Pr(D_1=\cdots=D_n=0)
+=\prod_i(1-p_i)\le (1-\bar p)^n\le(1-|\mu|)^n.
+$$
+
+The first inequality follows from the arithmetic and geometric means.
+This gives a two-sided rule with half-width $1-(\alpha/m)^{1/n}$ on
+an all-tie sample and the full interval $[-1,1]$ otherwise. If the
+rule is fixed in advance, failure requires the single event of an
+all-tie sample and has probability at most $\alpha/m$ per comparison.
+The bound is sharp for independent draws taking only zero and one,
+with the same probability of one on every draw.
+
+For 847 papers this alternative gives 0.860 percentage points. It
+returns no information as soon as one paper differs. This calculation
+illustrates the tradeoff in interval design. It leaves the planned
+decision **unresolved**. Both calculations use papers as units because
+the eight queries share a prefix.
+
 ### Regrouping without copying the prefix
 
 The shared attention tensors concatenate a common prefix with one

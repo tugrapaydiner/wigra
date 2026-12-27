@@ -206,7 +206,7 @@ remains open.
 
 ## Verify the results
 
-To recompute the reported statistics from all **79 tables**, use a fresh
+To recompute the reported statistics from all **83 tables**, use a fresh
 checkout and Python 3.12. This check requires no model weights or compiler.
 
 ```sh
@@ -217,8 +217,9 @@ OPENBLAS_NUM_THREADS=1 python -m bench.archive results --complete
 The [checker](bench/archive.py) covers the 68 main tables plus
 [recurrent drift](results/numerics), [projection order](results/projection),
 [CPU builds](results/portable), [looped depth](results/depth),
-[depth selection](results/routing) and
-[order sensitivity](results/interleaving). It rejects unlisted data tables and
+[depth selection](results/routing),
+[order sensitivity](results/interleaving) and
+[predicted gains](results/benefit). It rejects unlisted data tables and
 inconsistent digests for shared fits. Use `--history` in a full Git clone
 to check the recorded revisions. Omit `--complete` to check only the main
 comparison. [Rerunning inference](#reproduction) requires the original inputs.
@@ -1652,6 +1653,40 @@ The [benefit experiment](bench/benefit.py) asks two questions. Does the
 Fisher selector replicate against its six eligible controls? Can a
 policy trained on paired outcomes beat those seven policies, a forced
 quota and a randomized policy with the same number of passes?
+
+The [transfer study](results/benefit/summary.json) uses 6,776 new
+two-hop questions. The table gives counts of correct answers and the
+gap from the strongest eligible alternative in percentage points.
+
+| Selector | Leading alternative | Gain [99%] | Decision |
+| --- | --- | ---: | --- |
+| `fisher` 3,514 | `stock` 3,782 | −3.96 [−5.41, −2.45] | Refuted |
+| `gain` 3,782 | `stock` 3,782 | 0.00 [−1.17, 1.17] | Unresolved |
+
+The fitted selector predicted a loss on every two-hop question.
+The predicted change in accuracy ranged from −18.99 to −0.49 percentage
+points. It used no extra two-hop passes. Its hit indicators matched
+ordinary decoding and the count-matched random policy on all 6,776
+questions. Forcing four extra passes per group reduced correct answers
+to 3,535. The advantage of the optional quota over the forced quota
+was +3.65 [2.16, 5.08] percentage points.
+
+The paired differences against ordinary decoding were all zero. The
+Student and bootstrap intervals collapsed to zero. The bounded
+interval determines the limits for `gain` in the table. A [sensitivity calculation](THEORY.md#when-every-paper-ties)
+explains why the planned rule needs at least 997 independent papers
+to exclude a one-point gain on an all-tie sample.
+
+On direct questions, the fitted selector used 147 extra passes. It
+scored 5,429 correct against 5,440 for ordinary decoding. Across all nine
+selectors and both tasks, regrouping changed 248 of 121,968 final
+hidden states. All differences occurred on branches containing a
+single question (`calls = 565` and `extended = 1` at that position).
+Neither correctness nor stale-answer flags changed.
+
+Across 31 paired prompts the median ratio of fitted to ordinary
+answer time was 0.993 with a 95% interval of [0.932, 1.042].
+See the [timings](results/benefit/timing.csv) and [observed answers](results/benefit/outcomes.csv).
 
 * **Fit.** Use all 209 validation backgrounds from the two preceding
   experiments. Pair the guarded stock and cycle answers for each
