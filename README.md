@@ -1810,6 +1810,23 @@ python -m bench.paired_depth "$DATA/paired" --data "$DATA" --run pairs.csv
 python -m bench.paired_depth "$DATA/paired" --output "$DATA/paired/summary.json"
 ```
 
+#### Did resampling affect the decision?
+
+For the 512 papers, each of the 12 reported intervals was set by
+the bounded component at both ends. Replacing the simulated percentiles
+with the [exact empirical bootstrap quantiles](THEORY.md#checking-the-tails-without-simulation)
+left all 12 intervals unchanged. The checker also brackets each
+bounded endpoint with rational arithmetic.
+
+At zero, the bounded test statistic divided by its rejection threshold
+was 0.027 for a gain on updates, 0.822 for a loss on unchanged records
+and 0.840 for a positive interaction. Each ratio must exceed
+one for this component to exclude zero in the specified direction.
+
+```sh
+python -m bench.paired_exact results
+```
+
 #### What could a selector recover?
 
 As an exploratory calculation, assign paired visits to four of eight

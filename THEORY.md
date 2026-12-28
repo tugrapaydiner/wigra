@@ -2092,6 +2092,54 @@ would need to infer it without access to their evaluation order. The
 calculation establishes neither a working selector nor a population
 gain. The [replication decision](results/paired/summary.json) is unchanged.
 
+### Checking the tails without simulation
+
+For the [paired reads](bench/paired_depth.py), resample $n=512$ papers
+with equal probability. Every paper-level observation in a contrast
+can be written as $r z_i/8$, where $z_i$ is an integer from $-8$ to
+$8$. For updated or unchanged records, double the four-question hit
+difference. For their interaction, use the difference of those two
+undoubled counts and $r=2$. Otherwise $r=1$.
+
+**Exact empirical quantiles.** Let $m=\min_i z_i$ and $a_j$ be the
+count of papers with $z_i=m+j$. Put $f(x)=\sum_{j=0}^w a_j x^j$,
+where $w=\max_i z_i-m$. In $g=f^n$ the coefficient $b_k$ counts the
+ordered resamples with sum $nm+k$ on the integer scale. Differentiating
+gives $fg'=nf'g$, so
+
+$$
+b_0=a_0^n,\qquad
+k a_0 b_k=\sum_{j=1}^{\min(w,k)} ((n+1)j-k)\,a_j b_{k-j}.
+$$
+
+The [checker](bench/paired_exact.py) uses exact divisions and retains
+at most $w\le16$ previous coefficients. For a tail probability $p$,
+take the first $k$ for which $\sum_{\ell=0}^k b_\ell\ge p n^n$.
+The corresponding limit for the mean is $r(nm+k)/(8n)$.
+Use $p=1/2400$ and $2399/2400$ for the 12 two-sided comparisons.
+This computes each marginal empirical bootstrap distribution.
+Bonferroni does not require independence between contrasts.
+
+**Checking the bounded interval.** For sign $s\in\{-1,1\}$ and a
+rational null $\mu=a/b>-1$ on the normalized scale, the fraction-$j/16$
+bet on paper $i$ has factor
+
+$$
+1+\frac{j}{16}\frac{s z_i/8-\mu}{1+\mu}
+=\frac{128(b+a)+j(s b z_i-8a)}{128(b+a)} .
+$$
+
+The average of the 16 products is monotone nonincreasing in $\mu$.
+Integer comparisons with 2,400 on either side of each reported inverse
+bracket its value to within $10^{-12}$ in original recall units.
+For the upper endpoint, negate the observations and the endpoint.
+A ratio of one at zero would reach the per-tail rejection threshold.
+
+Exact resampling here concerns the observed empirical distribution.
+It removes uncertainty from drawing a finite number of resamples.
+It gives no additional population coverage guarantee and does not
+replace the specified finite-draw analysis.
+
 ### Interleaving two passes
 
 Represent layers 20 through 24 by the letters $a$ through $e$. In a
