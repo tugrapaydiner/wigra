@@ -1847,6 +1847,58 @@ read a suffix of length $t$ across $m/t$ branches. The two envelopes
 exclude scalar codecs, common checkpoint computations and the page SVD.
 Timings cover those operations as well.
 
+### How far can a single code change travel?
+
+Two encodings can have identical ranks and bit widths on every direction
+while assigning different indices to a coefficient. Consider the
+[index substitution](bench/precision_eval.py) at fixed widths, scales,
+codebooks and means. Let $P$ zero the $s$ exact rows. A change $\Delta C$
+in decoded coefficients changes the reconstructed matrix by
+$E=PT\Delta C^\top B$ before final rounding. Orthogonality gives
+
+$$
+\lVert E\rVert_F^2
+=\lVert\Delta C^\top B\rVert_F^2
+-\lVert(I-P)T\Delta C^\top B\rVert_F^2 .
+$$
+
+For a single change of size $\delta$ on direction $j$ at transform
+coordinate $k$, this simplifies to
+
+$$
+E=\delta(PT e_k)B_j,\qquad
+\lVert E\rVert_F=|\delta|\sqrt{1-s/n}\,\lVert B_j\rVert_2 .
+$$
+
+Every entry of $T e_k$ has magnitude $1/\sqrt n$. The change has rank
+at most one, yet every unprotected row changes if $\delta B_j\ne 0$.
+In a value matrix, a fixed attention distribution with mass $p_c$
+on compressed rows changes the read by at most
+$p_c|\delta|\lVert B_j\rVert_2/\sqrt n$. This follows by summing the
+row changes with their attention weights.
+
+In a key matrix, fix a query $q$ that includes the attention scaling.
+The logit changes on visible rows lie between
+$\pm|\delta B_jq|/\sqrt n$, including zero for exact rows.
+The [total variation bound](#simultaneous-errors-in-keys-and-values)
+then limits the read change at fixed values to
+
+$$
+D_V \tanh\left(\frac{|\delta B_jq|}{2\sqrt n}\right).
+$$
+
+Here $D_V$ is the diameter of the visible value rows. Coupling the two
+attention distributions matches their common mass at zero cost. The
+remaining mass is their total variation and each move costs at most
+$D_V$. As a bound using only the diameter and logit range, it is sharp.
+Take two visible rows with opposite signs, value distance $D_V$ and
+original logits equal to minus half their shifts.
+
+These identities concern exact reconstruction. BF16 rounding can make
+small changes vanish or cross a rounding boundary. The measured counts
+compare decoded BF16 entries. They do not bound the magnitude of a
+perturbation or the number of answers it can change across a stack.
+
 ## Reusing a compressed prefix across depth
 
 The [looped readout](wigra/loop.py) separates recurrent depth from

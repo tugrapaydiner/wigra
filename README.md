@@ -1830,6 +1830,44 @@ change to the statistical decisions.
 python -m bench.paired_limits results/paired --swaps 9
 ```
 
+#### Do the results depend on how the cache is read?
+
+The [implementation comparison](bench/precision_eval.py) fixes the same
+512 papers, assignments, questions, frozen weights, dense prefill and
+letter scorer. It crosses two ways of storing and reconstructing the
+prefix with two ways of executing the suffix. The published comparison
+in `results/paired` supplies the original combination.
+
+* `hooks` keeps the original cache. It runs the full decoder on the
+  earlier suffix positions. At the last position, hooks save the layer
+  inputs used to replay the cyclic and paired orders.
+* `numpy` keeps the original readout. It uses the separate
+  [NumPy and SciPy implementation](bench/bolt_replica.py) with FP64
+  projections, heap allocation and explicit Hadamard matrices. For
+  KIVI-32 it groups and packs the two-bit codes independently in NumPy.
+* `both` uses these alternative caches with hooks.
+* `indices` changes only the quantizer indices on directions with the
+  same positive width in both implementations. Directions with
+  different widths keep the original codes. The original ranks, norms,
+  means, reconstruction arithmetic and readout stay fixed. KIVI-32
+  has no such directions and repeats the original run.
+
+Count code substitutions and changed BF16 entries separately for keys
+and values. [One code](THEORY.md#how-far-can-a-single-code-change-travel)
+can affect an entire matrix. In each case compare hit masks, obsolete
+answers and group losses. Rerun the same 12 contrasts and the
+nine-swap calculation for each implementation. These are numerical
+sensitivity checks on the original observations. They share calibration
+and model execution code, provide no additional independent sample and
+do not change the original decisions. The extra work for the reference
+implementations is outside the service budget.
+
+```sh
+python -m bench.precision_eval "$DATA" "$DATA/precision"
+python -m bench.paired_precision "$DATA/precision" --base results/paired \
+  --output "$DATA/precision/summary.json"
+```
+
 ### Run the 68-suite comparison
 
 Without suite names, the runner and both analysis commands use the original

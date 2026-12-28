@@ -45,9 +45,14 @@ def bounds(rows, papers, codec):
 
 def analyze(directory, swaps):
     papers = units()
+    rows = read(directory / "pairs.csv", papers)
+    return selection(rows, papers, swaps)
+
+
+def selection(rows, papers, swaps):
+    """Compare the hit bounds with the strongest recorded alternative."""
     if not 0 <= swaps <= 4 * len(papers):
         raise ValueError(f"total swaps must be between 0 and {4 * len(papers)}")
-    rows = read(directory / "pairs.csv", papers)
     leading = max(
         sum(rows[u, name, "file"]["matched"] for u in papers)
         for name in NAMES
