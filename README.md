@@ -964,6 +964,85 @@ measured host. Eight pairs provide limited precision for a latency
 claim. A joint success requires quality, replication and latency as well
 as both resource caps.
 
+#### Separating rank transfers from the removal search
+
+This supplementary experiment uses the last 32 continuations and last
+32 correction documents of the same ordered C4 samples. We chose the
+sample size from measured runtime. The [design](bench/inverse_design.py)
+was set while the main comparison was running, before inspecting its
+quality scores or running these additional methods on C4. The analysis
+has its own error budget and cannot change a primary decision. Documents
+overlap the original study and give no new replication sample.
+
+Use the same four-direction fit, one thread, full sequences and original
+resource limits. Reuse the primary scores for the fitted control and the
+candidate. The [runner](bench/inverse_retention.py) scores the other six
+cells, a single-direction control and a new dense reference. Match the
+dense scores exactly before comparing methods.
+
+| Removal search | Fitted limits | Movable limits |
+| --- | --- | --- |
+| Original, one iteration | `fixed` | `calibrated` |
+| Original, three iterations | `fixed3` | `refined` |
+| Two pivots, one iteration | `pivot_fixed` | `pivot` |
+| Two pivots, three iterations | `pivot_fixed3` | `pivot3` |
+
+Three iterations means a request subject to the
+[per-update cap](THEORY.md#refining-the-removal-subspace-within-a-work-limit).
+Count each fallback to one iteration, including it in the assigned
+three-iteration cell. The separate `inverse` control adapts [ReBasis](https://arxiv.org/abs/2612.27979)
+with fixed fitted limits, an identity metric and three iterations from
+the write coordinate. It uses the same packed representation. All
+methods start empty. The companion work table records the histogram of
+incoming ranks by iteration count, the incoming ranks at a peak charge,
+the number of transfers and occupancy above fitted quotas. A transfer
+pairs a head that loses a column with one that gains a column in the
+same layer update. The histogram reconstructs a conservative product
+charge. It excludes offline instrumentation. No latency target applies
+to this diagnostic.
+
+```sh
+for task in text records; do
+  python -m bench.inverse_retention "$DATA" "$DATA/center4.npz" "$task" \
+    "$OUT/inverse-$task.csv"
+done
+```
+
+Use half-open ranges of `[160, 192)` and `[96, 128)` for text
+and records respectively. Optional `--start` and `--stop` split either
+range into disjoint jobs.
+
+For each of the same six endpoints, report all 12 paired comparisons.
+
+* Compare each movable cell with its fitted counterpart at a 2% KL
+  margin and with `inverse` at a 5% KL margin.
+* Compare each single change of search with the original search at
+  movable limits. Also compare both changes together with each single
+  change. These four KL margins are zero.
+
+Use the preceding quality thresholds for all other endpoints, evaluating
+stale answers in every pair. Estimate the seven main and interaction
+contrasts for the three binary factors as well. Sign each cell +1 for
+a factor present and −1 for a factor absent. For an interaction take
+the product of the relevant signs. Subtract the average over the four
+negative cells from the average over the four positive cells. Reverse
+the direction for KL, negative log likelihood and stale answers so a
+positive value always favors the positive cells. Test zero for all seven
+effects. The two-factor interaction equals half the difference
+between the two conditional effects, averaged over the remaining factor.
+The three-factor interaction equals half the change in a two-factor
+interaction when the remaining factor switches on.
+
+Use equal document weights and a separate two-sided 99% simultaneous
+family of 114 intervals. Apply the same paired Student and bootstrap
+envelope with one tail probability of 1/22,800. Resample text jointly
+1,600,000 times with NumPy seed sequence `[6751927, 3]`. Compute the
+empirical resampling distribution of recall and stale-answer contrasts
+exactly on the 1/32 lattice. Also give the bounded sensitivity limits
+and use them as the interval for a constant rate contrast. Apply the
+same three-way decision rule to each comparison separately. The small
+sample and multiple comparisons limit power, especially for recall.
+
 ### C4 test of the Bolt global cache
 
 We specified this comparison before scoring Bolt on C4. It uses the same
