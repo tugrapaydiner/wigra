@@ -279,6 +279,51 @@ class Library:
                 ]
         return best
 
+    def ray(self, losses, prices):
+        """Fit one nonnegative scale for an existing additive price.
+
+        prices[field, label] uses the same field order as actions. Return
+        the exact optimal scale and worst residual range. Each supporting
+        line is a same-read difference of two plans. A line with negative
+        slope and another with nonnegative slope give a lower bound at
+        their intersection. Query the actual envelope there and replace
+        the support on the side indicated by its slope.
+        """
+        x = np.asarray(prices)
+        if (
+            x.shape != (2 * self.s, self.m)
+            or x.dtype.kind != "f"
+            or x.dtype.itemsize > 8
+            or not np.isfinite(x).all()
+        ):
+            raise ValueError("invalid field price matrix")
+        rates, scale = _exact(x)
+        cost = rates[np.arange(len(x)), self.actions].sum(axis=1)
+        scores, den = self.totals(losses)
+
+        def support(a, b):
+            delta = scores * b - cost * a
+            lo, hi = delta.argmin(1), delta.argmax(1)
+            i = np.arange(len(delta))
+            j = int((delta[i, hi] - delta[i, lo]).argmax())
+            p, q = hi[j], lo[j]
+            return scores[j, p] - scores[j, q], cost[q] - cost[p]
+
+        low, left = support(0, 1)
+        if left >= 0:
+            return Fraction(), Fraction(low, den)
+        high, right = 0, 0
+        while True:
+            a, b = low - high, right - left
+            value, slope = support(a, b)
+            width = value * b + slope * a
+            if width == low * b + left * a:
+                return Fraction(a * scale, b * den), Fraction(width, b * den)
+            if slope < 0:
+                low, left = value, slope
+            else:
+                high, right = value, slope
+
     def randomized(self, losses):
         """Best hidden-read mixture when nature cannot see the sampled plan."""
         from scipy.optimize import linprog

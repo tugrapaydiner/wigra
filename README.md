@@ -1033,6 +1033,55 @@ limit for the median paired ratio to each required control. Exclude
 fitting, loading, tokenization and shared plan construction. Report the
 common state, shared numerical tables and peak resident memory separately.
 
+### Separating read uncertainty from field interactions
+
+This additional diagnostic uses the first 16 documents of each Bolt
+task. We specified it after the quality runs began and before examining
+their scores. It cannot change the original comparison. The
+[measurement](bench/hidden_reads.py) encodes all five prefix policies
+before collecting any suffix queries. It freezes the dense queries,
+suffix keys and suffix values. A text read comprises eight consecutive
+positions, with eight disjoint windows per document. A record read
+comprises one entire 32-token branch. These are eight possible read
+losses against one stored prefix, with no updates to the prefix between
+them. Queries at later text positions include earlier suffix information.
+
+```sh
+for task in text records; do
+  python -m bench.hidden_reads "$DATA" "$task" "$OUT/reads-$task.csv"
+done
+```
+
+For each source and read, take the sum of squared attention-output
+errors over all consumers, before output projection. Compute differences
+in FP32 and accumulate their squares in FP64. Store the squared norm
+of the dense response as well. Each document has 600 rows, covering
+all 25 key and value combinations, three sources and eight reads.
+Summing across reads must reproduce each original error and reference
+energy to relative tolerance $10^{-12}$. Check plane counts against
+the allocation tables.
+
+Choose one label per field in the order `balanced`, `locked`,
+`prior_bal`, `pooled`, `constant`. Within each of the three sources,
+the key precedes the value. Use the common plane cap from the forecast
+audit. This charges the storage of a selected plan. Generating every
+alternative and solving the games are offline operations outside the
+deployment budget.
+
+For each document report the [finite game bounds](THEORY.md#a-hidden-read-and-the-limits-of-separate-prices),
+the largest single-read additive bound, and the best
+[nonnegative rescaling](THEORY.md#can-one-common-scale-repair-a-forecast)
+of the forecast and coefficient-distortion prices. Also report worst
+and mean regret of all five intact plans and the plans minimizing the
+forecast, distortion and sum of future losses. Break ties in these
+three choices by lexicographic label name. The comparator for regret
+selects the best feasible plan **separately for each read**.
+Normalize all losses and bounds by the same document's dense energy
+summed over sources and averaged over the eight reads. Average the
+resulting quantities equally over documents within each task.
+These conditional diagnostics yield neither population intervals
+nor bounds on recall.
+
 ### Evaluation protocol
 
 [The protocol](bench/protocol.json) specifies the primary comparisons,

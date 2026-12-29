@@ -3040,6 +3040,57 @@ within every read yield zero throughout. This certifies the optimization
 of the supplied measurements. It cannot remove error in the model's
 floating-point attention or establish representativeness of the sample.
 
+#### Can one common scale repair a forecast?
+
+For a given additive price $Q$ define
+
+$$
+D_Q=\min_{\alpha\ge0}\max_{u,a,b}
+ \{L_u(a)-L_u(b)+\alpha[Q(b)-Q(a)]\}.
+$$
+
+Write $S=\max_u\operatorname{osc}(L_u)$. Then $D\le D_Q\le S$,
+where the second inequality uses $\alpha=0$. The scale is fitted
+in hindsight for each prefix so even this restricted optimum can
+be optimistic about calibration on new documents. It measures the
+ability to price alternatives under the same surcharges as above.
+Multiplying by a positive scale preserves the ordering of plans
+when there are no surcharges.
+
+There is an exact one-dimensional solver. At any scale, find a
+supporting line by taking extreme residuals in each row and choosing
+the widest row. If the support at zero has nonnegative slope, zero
+minimizes the envelope. Otherwise keep the decreasing line as the
+left support and the constant zero line as the right support.
+Their intersection has nonnegative abscissa. At that abscissa the
+larger of the two lines attains its minimum over the half-line,
+a lower bound on $D_Q$. If the envelope meets this bound, return
+the scale and the value. Otherwise keep the new support in place
+of the left line for negative slope or the right line for nonnegative
+slope.
+
+To see why this terminates, maintain an interval between the points
+where the left and right supports were found. Initially the right
+endpoint is infinite and zero is a valid lower bound. A new negative
+slope puts the next intersection strictly to the right, since the
+new support is above the right line at the current intersection.
+If the right endpoint is finite, its line still dominates there.
+A new nonnegative slope gives the reverse argument. Thus each failed
+query discards its location from all *later* intersections except
+possibly as an endpoint. On equality at such an endpoint the algorithm
+stops. There are finitely many pairs of supports. Each query uses
+$O(U|\mathcal A|)$ integer operations on the scaled loss table and
+the unscaled prices. The implementation compares lines by cross
+multiplication and returns a rational scale and value.
+
+For a forecast table $q_s(k,v)$ at source $s$ the audit uses
+$q_s(k,b)$ for each key and $q_s(b,v)$ for each value, with $b$
+the candidate label. For additive costs this adds just a constant
+$q_s(b,b)$ to the price of every plan at this source. Taking the
+two anchored columns directly keeps the field model exactly additive
+even when separate floating-point evaluations differ by rounding.
+The same calculation applies to measured coefficient distortion.
+
 ### Repricing individual token errors
 
 Allocating bits by direction treats the coefficient error as white over
