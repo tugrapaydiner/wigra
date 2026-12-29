@@ -438,6 +438,36 @@ training inputs, a warm-up round and randomized method order. End-to-end
 latency includes prefill and encoding amortized over a fixed response.
 Measure peak resident memory separately in a new process per method.
 
+### Replaying primary inference
+
+We rebuilt the extensions and fitted arrays in a fresh checkout of
+`4566bcf45f4d` and a new Python environment. The eleven fits in the main manifest
+matched by numerical digest. We reran all methods on the original
+seeds, articles and prompts. **All 39,596 rows matched** after sorting
+and removing run durations.
+
+| Workload | Rows | SHA-256 prefix |
+| --- | ---: | --- |
+| Stream recall | 33,600 | `93a559c0bb1f` |
+| RWKV perplexity | 1,620 | `0168087f0f4a` |
+| RWKV code recall | 1,320 | `c1d68aab177f` |
+| Bolt divergence | 1,856 | `da487dfc8240` |
+| Bolt record recall | 1,200 | `93d95106b3e9` |
+
+The [replay command](bench/reproduce.py) checks the protocol, pairs each
+observation by key, compares every retained field and checks the full
+normalized file digests against the [manifest](results/manifest.json).
+After preparing the inputs above, use a new output path for `RAW`.
+
+```sh
+python -m bench.reproduce "$RAW" --run "$DATA"
+```
+
+For existing rerun files, omit `--run "$DATA"`. The comparison also
+accepts normalized tables. The replay used the same checkpoints,
+datasets and CPU model. It checks build and score reproducibility.
+It supplies no new independent sample or timing estimate.
+
 ### Passage overlap and reading shortcuts
 
 The original [WikiText reader](bench/corpus.py) treats two formula lines
