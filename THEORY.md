@@ -1931,6 +1931,89 @@ uses densely packed mean records, the bridge search and ordinary
 BF16 attention after inverse rotation. It does not reproduce the
 streaming ring, the GPU kernels or their reported throughput.
 
+### Certifying the allocation at fitted scales
+
+The [offline oracle](wigra_trellis/oracle.py) separates a poor choice of
+codes from a poor forecast of their downstream effects. Condition on the
+completed prefix, transforms, prices and the encoder's FP16 scale $s_{ib}$
+for every candidate width $b$ of row $i$. A zero width means omission.
+For rotated FP32 rows $x_i$ and nonnegative prices $\lambda_i$, let
+
+$$
+J^*=\min_{b_i,w_i}\sum_i \lambda_i
+\|x_i-s_{i b_i}g(w_i)\|^2.
+$$
+
+Each $w_i$ must be a circular code of width $b_i$. Charge one plane
+per bit per direction. Reserve tags, means, leading positions and scale
+slots before counting planes. Keep the per-field minima, the global
+capacity and the online encoding product allowance. The objective is
+evaluated before synthesis, restoration of exact positions and BF16
+rounding. It includes errors that may disappear when the sinks are
+restored. Its optimum need not minimize attention error or token loss.
+
+**Rounding the path bound outwards.** For a nonzero fitted scale $s$,
+rerun the open search on $q=\mathrm{fl}_{32}(x/s)$. Let $\widehat F$
+be its returned cost and $F$ the exact open optimum for $q$. Use IEEE
+round-to-nearest with gradual underflow, separate multiplication and
+addition, $u=2^{-24}$ and $\eta=2^{-149}$. Then
+
+$$
+F\ \ge\ L=\max\{0,(1-(n+3)u)\widehat F-2n\eta\}.
+$$
+
+Indeed, follow an exact minimizer through the floating recurrence.
+The stored minimum at each state is at most the cost obtained by
+following this path, since rounded addition is monotone. Each rounded
+subtraction enters the square twice. A subnormal difference of two
+FP32 numbers is exact. Allow one more relative error for the product,
+at most $n$ for the additions and one absolute $\eta$ for each product
+and sum. Thus $\widehat F\le (1+u)^{n+3}(F+2n\eta)$.
+Use $(1+u)^{-(n+3)}\ge1-(n+3)u$. The reverse triangle inequality
+gives a lower bound for every legal circular path at that scale,
+
+$$
+\|x-sg(w)\|^2\ge
+\big[\max(0, |s|\sqrt L-\|x-sq\|)\big]^2 .
+$$
+
+A zero scale gives exactly $\|x\|^2$. The encoder's actual circular
+path gives an upper bound. In FP64 a product of one FP16 scale and
+one FP32 coordinate is exact. For the squared norm of a difference,
+bound the two copies of the rounding error in the subtraction, the
+square and up to $n$ additions by enclosing the computed sum in
+relative margins $2(n+5)2^{-53}$. This dominates both reciprocal
+rounding factors for $n\le8192$. The inputs and prices accepted by
+the oracle keep nonzero terms within the normal FP64 range. The
+implementation rounds endpoints outwards after multiplication by
+prices, square roots, interval operations and each allocation step.
+
+**Joint search.** For either table of priced endpoints $E_i(b)$, use
+the exact-count recurrence within each field,
+
+$$
+D_i(k)=\min_{0\le b\le\min(6,k)}
+\{D_{i-1}(k-b)+E_i(b)\},\quad
+D_0(0)=0,\quad D_0(k>0)=+\infty .
+$$
+
+Drop counts below the field minimum and combine the remaining tables
+by the same min-plus recurrence over surplus planes. Take the minimum
+over all totals up to the cap. This allows nonmonotone width errors.
+The lower search permits all padding layouts. Backtrack the upper
+search to obtain widths for the actual encoder. If their padded work
+would exceed the product cap, use the deployed widths for the upper
+bound. They are feasible by construction. The witness gives an
+existence bound on a packet at those widths. Computing it offline can
+be much more expensive than the deployed policy.
+
+For $R$ rows, $f$ fields and capacity $K$, the allocation takes at most
+$O(7RK+fK^2)$ work and $O(RK+fK)$ space with backtracking, in addition
+to the row searches. Truncating each field to its minimum plus shared
+surplus reduces the tables. The bound is causal at the block boundary.
+It is conditional on the scale table and does not cover a different
+choice of scales or the cost of forecasting future queries.
+
 ### Repricing individual token errors
 
 Allocating bits by direction treats the coefficient error as white over

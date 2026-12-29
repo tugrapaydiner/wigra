@@ -431,6 +431,22 @@ counts do not equal elapsed time. The retained payload excludes shared
 transforms, temporary arrays and Python objects. In a serving application
 release the dense global prefix and probes after encoding.
 
+For an offline [optimality interval](THEORY.md#certifying-the-allocation-at-fitted-scales)
+on this prefix, keep the same inputs and run
+
+```python
+from wigra_trellis.attention import audit
+
+best, deployed = audit(dense.global_kv.pairs, queries, frame, **limits)
+print(best.lower, best.upper, deployed)
+```
+
+The first two numbers enclose the least weighted squared error of any
+admissible circular code at the encoder's per-width scales. The last
+pair encloses the error of the online plan. The search uses no suffix.
+Its cost is separate from inference. The intervals concern transformed
+coefficients and do not bound recall or logits.
+
 ### Looped decoding on a shared prefix
 
 The [depth schedules](wigra/loop.py) follow the prelude, repeated core

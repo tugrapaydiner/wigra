@@ -99,26 +99,7 @@ class _Strip:
         return projected @ self.synthesis + p.sum(1, keepdim=True) * self.center
 
 
-@torch.inference_mode()
-def project(
-    pairs,
-    probes,
-    transform,
-    *,
-    budget,
-    max_products,
-    policy="causal",
-    reserve=0.9,
-    mix=0.25,
-    sinks=4,
-):
-    """Encode a completed prefix.
-
-    static fixes each width from training data. energy uses the unweighted
-    squared norm in the original coordinates. prior prices that write with
-    a calibrated read metric. causal updates it with observed prefix queries.
-    The continuation is never used. Inputs use the Bolt CPU conventions.
-    """
+def _plan(pairs, probes, transform, budget, max_products, policy, reserve, mix, sinks):
     if not isinstance(budget, int) or not isinstance(max_products, int):
         raise TypeError("expected integer byte and product budgets")
     if not pairs or policy not in ("static", "energy", "prior", "causal"):
@@ -135,7 +116,7 @@ def project(
     if budget < overhead:
         raise ValueError("insufficient payload budget")
     planes = min(fields * d * 6, (budget - overhead) // (n // 8))
-    features = {}
+    features, prices = {}, {}
     importance = []
     queries = 0
     for i, pair in pairs.items():
@@ -182,12 +163,42 @@ def project(
                         / fit.get("reference", fit["impact"])
                     )
                     price = price * ((1 - mix) + mix * relative)
+            prices[i, j] = price
             importance.append(energy * price)
     levels = allocate(torch.stack(importance), gains(n), planes, reserve=reserve)
     shapes = [(int((row == b).sum()), b) for row in levels for b in range(1, 7)]
     work = _operations(n, d, fields, queries, shapes)
     if work.products > max_products:
         raise ValueError("encoding exceeds arithmetic budget")
+    return features, prices, levels, work, overhead, planes
+
+
+@torch.inference_mode()
+def project(
+    pairs,
+    probes,
+    transform,
+    *,
+    budget,
+    max_products,
+    policy="causal",
+    reserve=0.9,
+    mix=0.25,
+    sinks=4,
+):
+    """Encode a completed prefix.
+
+    static fixes each width from training data. energy uses the unweighted
+    squared norm in the original coordinates. prior prices that write with
+    a calibrated read metric. causal updates it with observed prefix queries.
+    The continuation is never used. Inputs use the Bolt CPU conventions.
+    """
+    setup = _plan(
+        pairs, probes, transform, budget, max_products, policy, reserve, mix, sinks
+    )
+    features, _, levels, work, overhead, planes = setup
+    _, n, d = next(iter(pairs.values())).shape
+    fields = 2 * len(pairs)
     rows = {
         key: _Strip(*args, prec)
         for (key, args), prec in zip(features.items(), levels, strict=True)
@@ -195,8 +206,59 @@ def project(
     exact = {i: kv[:, :sinks].clone() for i, kv in pairs.items()} if sinks else {}
     packet = BasisKV(rows, exact)
     packet.work = work
-    active = sum(num for num, _ in shapes)
+    active = int(torch.count_nonzero(levels))
     expected = overhead - (fields * d - active) * 2 + planes * (n // 8)
     if packet.nbytes != expected or packet.nbytes > budget:
         raise ArithmeticError("inconsistent payload")
     return packet
+
+
+@torch.inference_mode()
+def audit(
+    pairs,
+    probes,
+    transform,
+    *,
+    budget,
+    max_products,
+    policy="causal",
+    reserve=0.9,
+    mix=0.25,
+    sinks=4,
+):
+    """Offline circular-code bound and the deployed plan's loss interval.
+
+    Use the same inputs as project. Both endpoints use weighted distortion
+    in rotated coordinates at the fitted scales. The bit budget includes
+    all reserved scales and tags. Width search is offline and its cost
+    is outside the online product cap.
+    """
+    from .oracle import Certificate, certify, evaluate, frontier
+
+    setup = _plan(
+        pairs, probes, transform, budget, max_products, policy, reserve, mix, sinks
+    )
+    features, prices, levels, _, _, planes = setup
+    _, n, d = next(iter(pairs.values())).shape
+    tables = []
+    for key, (_, _, z) in features.items():
+        x = rotate(z, False).numpy()
+        price = torch.as_tensor(prices[key], dtype=torch.float64).expand(d)
+        tables.append(frontier(x, price.numpy()))
+    widths = tuple(row.numpy().copy() for row in levels)
+    deployed = evaluate(tables, widths)
+    share, extra = divmod(int(planes * reserve), len(tables))
+    floors = [share + (j < extra) for j in range(len(tables))]
+    optimum = certify(tables, planes, floors=floors)
+    # The lower relaxation permits every padding layout. Admit the
+    # witness only if its padded groups meet the encoding allowance.
+    count = 0
+    if policy == "causal":
+        count = sum(probes[i].shape[0] * probes[i].shape[1] for i in pairs)
+    groups = [
+        (np.count_nonzero(w == b), b) for w in optimum.witness for b in range(1, 7)
+    ]
+    work = _operations(n, d, len(tables), count, groups)
+    if work.products > max_products or deployed[1] < optimum.upper:
+        optimum = Certificate(optimum.lower, deployed[1], widths)
+    return optimum, deployed
