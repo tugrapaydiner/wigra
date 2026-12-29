@@ -80,12 +80,42 @@ def _check_inputs(args, shape, width):
     return t, h
 
 
+def rebase_products(key_dim, value_dim, quotas):
+    """Bound one-write graph solves at fixed ranks, including the INT8 update.
+
+    The dimensions here describe the residual only. Charge a full update
+    and reduction for every head, even when no new direction appears.
+    """
+    dims = np.asarray([key_dim, value_dim])
+    widths = np.asarray(quotas)
+    if (
+        dims.dtype.kind not in "iu"
+        or np.any(dims < 1)
+        or widths.dtype.kind not in "iu"
+        or widths.ndim != 1
+    ):
+        raise ValueError("expected positive dimensions and integer quotas")
+    d, w = map(int, dims)
+    q = tuple(int(x) for x in quotas)
+    if not q or any(r < 0 or r > min(d, w) for r in q):
+        raise ValueError("expected feasible per-head ranks")
+    total = plane_products(len(q), d, w, sum(q))
+    for r in q:
+        n = r + 1
+        gram = d * n * (n + 1)
+        solve = r * (r + 1) * (r + 2) // 6 + r * (r + 2)
+        reflect = n * (2 * d + 6 * w + 40)
+        total += gram + solve + reflect + 2 * d
+    return total
+
+
 class EquilibratedMemory:
     """INT8 fixed value subspace and an adaptive orthogonal complement.
 
     Both budgets are totals over heads, for one layer. max_products counts
     the same scalar products and divisions as wigra.budget, including the
     four vector rescalings. Use fixed=True to turn off rank transfers.
+    With fixed quotas, rebase=True selects a one-write ridge solve.
     Calibration arrays and the token workspace are accounted separately.
     """
 
@@ -104,6 +134,7 @@ class EquilibratedMemory:
         quotas=(),
         anchor=0,
         fixed=False,
+        rebase=False,
         weights=(),
         friction=1,
     ):
@@ -124,14 +155,26 @@ class EquilibratedMemory:
             cap = min(d, e - core)
         rescale = 4 * h * d
         base = rescale + core_products(h, d, e, core, compact=True, conditioned=False)
-        ranks = capacity(h, d, e - core, max_products - base, pivots=pivots)
         stride = row_bytes(d, 8) + row_bytes(e - core, 8)
         shared = h * (core * row_bytes(d, 8) + 4)
-        ranks = min(ranks, h * cap, (budget - shared) // stride)
+        ranks = min(h * cap, (budget - shared) // stride)
+        if rebase:
+            if not fixed or pivots != 1 or np.shape(quotas) != (h,):
+                raise ValueError("rebase requires fixed quotas and no refinement")
+            products = rebase_products(d, e - core, quotas)
+            if sum(map(int, quotas)) != ranks:
+                raise ValueError("expected integer quotas filling the pool")
+            if base + products > max_products:
+                raise ValueError("quota profile exceeds the rebase product cap")
+        else:
+            ranks = min(
+                ranks, capacity(h, d, e - core, max_products - base, pivots=pivots)
+            )
+            products = plane_products(h, d, e - core, ranks, pivots)
         if ranks < max(1, h * floor):
             raise ValueError("budgets cannot hold the rank floor")
         self.residual_columns = ranks
-        self.products = base + plane_products(h, d, e - core, ranks, pivots)
+        self.products = base + products
         self._memory = subspace(
             frame,
             d,
@@ -139,14 +182,14 @@ class EquilibratedMemory:
             budget=budget,
             bits=8,
             compact=True,
-            policy="fixed" if fixed else "wigra",
+            policy="rebase" if rebase else "fixed" if fixed else "wigra",
             pivots=pivots,
             metric=cost / dscale.astype(np.float64) ** 2,
             floor=floor,
             cap=cap,
             quotas=quotas,
             anchor=anchor,
-            max_products=max_products - rescale,
+            max_products=None if rebase else max_products - rescale,
             weights=weights,
             friction=friction,
         )

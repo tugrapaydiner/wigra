@@ -925,6 +925,45 @@ joint storage and arithmetic caps even for the fixed controls.
 | 20 | 14 | 261 | 4 | 73,663 | 2,026,672 |
 | 24 | 16 | 192 | 3 | 73,664 | 2,025,152 |
 
+### Charging the one-write graph solve
+
+The centered `rebase` control has the same frame, coefficient format,
+quota profile and uncompressed read as the centered fixed-rank plane
+control. It substitutes the [ridge solve](#controlled-alternatives)
+in the residual. This is a weighted, single-write adaptation. It does
+not simulate a block rebase schedule.
+
+For a head with $r$ residual slots, $d$ key coordinates and $w$ residual
+value coordinates, write $n=r+1$. Start with the one-pivot plane bound
+for the entire layer, retaining its allowance for factor expansion, reads,
+staging and packing even when the corresponding work is skipped. For
+each head add
+
+$$
+d\,n(n+1) + \frac{r(r+1)(r+2)}{6} + r(r+2)
++ n(2d+6w+40) + 2d.
+$$
+
+* The upper triangle of the weighted Gram matrix requires
+  $n(n+1)/2$ inner products with at most $2d$ products each.
+* For Cholesky column $j$ (zero based), the diagonal costs $j$
+  products and the rows below it cost $(r-1-j)(j+1)$ products and
+  divisions. Summing gives at most $r(r+1)(r+2)/6$. The two triangular
+  solves cost $r(r+1)$, covered by $r(r+2)$.
+* Two sweeps of the reflector cost $2n(d+w)$ products, plus scalar
+  gains. Allow another $4nw$ for encoding the value vectors, $40n$
+  for scalar work including the ridge, normalizations and gains, and
+  $2d$ for the loss of the excluded direction.
+
+As elsewhere, these counts describe the mathematical operations.
+Library blocking, integer instructions, memory traffic and elapsed
+time require separate measurements. Add the same frame, core and
+coordinate-change costs as for the plane control. The constructor
+checks the sum for the supplied quotas. Charging each solver at its
+actual rank limit matters because the cubic term can make a skewed
+profile infeasible even when it has the same total rank. The global
+cost of this control has no linear-in-rank guarantee.
+
 ## Conditional sensitivity in RWKV-7
 
 Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its

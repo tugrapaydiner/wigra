@@ -396,8 +396,13 @@ each write, using the fit to rescale predicted costs. `raw` keeps
 the quota prior and removes the rescaling. `isotropic` keeps both
 but substitutes a uniform read metric in the original key coordinates.
 `fixed` holds the fitted quota limits constant and `equal` divides
-the same pool as evenly as possible. These variants are separate
-from the primary comparisons above.
+the same pool as evenly as possible. Use `policy="rebase"` for a
+one-write FastRebase adaptation with the same fixed quotas and centered
+coordinates. It replaces plane rotations with a weighted ridge solve.
+The [product check](THEORY.md#charging-the-one-write-graph-solve)
+includes the Gram matrix, Cholesky factorization, solves and packing
+at each head's rank limit. It rejects a profile that exceeds the cap.
+These variants are separate from the primary comparisons above.
 
 ## NVIDIA Nemotron 3.5 Bolt E2B
 

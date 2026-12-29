@@ -139,8 +139,8 @@ def factory(stats, policy="calibrated"):
     """Create a layer constructor for RWKV7.set_memory, given a loaded fit."""
     core = int(stats["core"])
     _, slots, minimum = layout(core)
-    fixed = policy in ("fixed", "equal")
-    if policy not in ("fixed", "equal", "calibrated", "raw", "isotropic"):
+    fixed = policy in ("fixed", "equal", "rebase")
+    if policy not in ("fixed", "equal", "calibrated", "raw", "isotropic", "rebase"):
         raise ValueError("unexpected transfer policy")
     weight = np.sqrt(relative(stats["slope"]) / relative(stats["price"]))
 
@@ -154,8 +154,9 @@ def factory(stats, policy="calibrated"):
             budget=BUDGET,
             max_products=PRODUCTS,
             floor=minimum,
-            pivots=PIVOTS[core],
+            pivots=1 if policy == "rebase" else PIVOTS[core],
             fixed=fixed,
+            rebase=policy == "rebase",
             quotas=() if policy == "equal" else stats["quotas"][i],
             anchor=0 if fixed else 3,
             weights=weight[i] if policy in ("calibrated", "isotropic") else (),
