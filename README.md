@@ -1100,6 +1100,29 @@ Each matrix stores its lower triangle, with zeros above the diagonal.
 The first row is the reference with zero removals, followed by the
 two action differences per head.
 
+Match every snapshot to the [RWKV audit](bench/ritz_audit.py).
+The [verifier](bench/coupled_report.py) checks the cuts, transfers,
+energy changes and four diagonal losses against that independent
+replay. The allowed difference per loss is 32 grid ticks plus
+$10^{-9}$ of the reference value. This check uses two ways of
+computing the same readout, propagating each alternative state forward
+and propagating each query backward through the transitions.
+
+```sh
+python -m bench.coupled_report "$OUT/rwkv" "$OUT/coupled" --build "$OUT/reads.csv"
+python -m bench.coupled_report "$OUT/rwkv" "$OUT/coupled"
+```
+
+In `bounds.csv`, all projected losses and bounds use units of
+$2^{\text{grid}}/64$. The summary converts back to squared output
+error divided by the number of reads and the head width. For each
+plan, subtract the upper and lower bounds from the plan loss to get
+the reported range of excess loss. The range concerns optimization
+on the stored grid. To allow for rounding the Gram table, widen each
+end by twice the reported `rounding` amount. These are numerical
+bounds conditional on the readouts. They do not quantify sampling
+uncertainty across documents.
+
 ### C4 test of the Bolt global cache
 
 We specified this comparison before scoring Bolt on C4. It uses the same
