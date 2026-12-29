@@ -1102,6 +1102,139 @@ The total product cap is 2,097,152 per layer and token.
 | 20 | 261 | 4 | 73,663 | 1,388,122 |
 | 24 | 192 | 3 | 73,664 | 1,270,576 |
 
+### Checking a cut against later reads
+
+The [cut audit](bench/ritz_audit.py) compares policies on the same
+incoming state of the [NumPy implementation](bench/ritz_replica.py).
+Inspect layers 0, 4, 9, 14, 19 and 23 at zero-based writes
+63, 127, 191, 255, 319, 383, 447 and 503. The solver never receives
+a future input. Only after completing a layer do we examine alternatives.
+
+Take a snapshot after expansion, with the packed protected block held
+fixed and the residual still uncut. Let $m$ be the excess charge after
+expansion. For a head with previous rank $r$, expanded rank $n$ and
+floor $f$, its largest allowed cut is
+$\ell=\mathbf 1\{n>f\}+\mathbf 1\{n>r>f\}$.
+For any table of per-head costs $a_{hk}$ for cutting $k$ directions,
+compute
+
+$$
+D_{h,j}=\min_{0\le k\le\min(j,\ell_h)}
+    \{D_{h-1,j-k}+a_{hk}\},\qquad
+D_{0,j}=\begin{cases}0 & j=0\\ +\infty & j>0.\end{cases}
+$$
+
+Enumerating the final head's allowed cuts proves by induction that
+$D_{H,m}$ is the minimum total over these choices. Work is $O(H(m+1))$
+and two rows suffice. With the prices above, compute three such minima
+for the trace lower bounds, the unrestricted spectral costs and the
+two-direction costs. The third must agree with greedy allocation.
+All three depend only on the prefix. The trace and spectral values
+concern the quadratic surrogate before INT8 packing.
+
+**Actual errors on future reads.** Decode the protected block
+and concatenate it with the expanded, uncut residual. Undo the value
+and key transforms to obtain a state $S$. For each allowed cut, apply
+the same reflections as the solver, pack and decode both residual
+factors afresh, undo the transforms and subtract $S$ to get
+$E_k$. Even a zero cut can introduce encoding error.
+
+Freeze the layer's next eight inputs, including all gates, and disable
+further compression in this local calculation. Let
+$S_j=A_j S_{j-1}+b_j v_j^\top$ start at $S_0=S$, where
+$A_j=\operatorname{diag}(d_j)+l_j r_j^\top$ is the checkpoint's
+affine update. The additive writes cancel in the difference.
+The read $y_j=q_j^\top S_j$ changes by
+$q_j^\top A_j\cdots A_1 E_k$.
+With $N$ the centered group normalization before gain and bias,
+$g_{ja}$ the gate, $\gamma_a$ the normalization gain, $O_{:a}$
+the output column and $d$ the head width, use the cost
+
+$$
+a_{hk}=\frac{1}{8d}\sum_{j=1}^8\sum_{a=1}^d
+ g_{ja}^2\gamma_a^2\lVert O_{:a}\rVert_2^2
+ \left[N(y_j+q_j^\top A_j\cdots A_1 E_k)_a-N(y_j)_a\right]^2 .
+$$
+
+The unchanged bias and value bonus cancel. This diagonal loss omits
+cross terms between output columns. It is additive over heads, so the
+same recurrence computes the hindsight optimum even if errors increase
+and then decrease as more directions are cut. Compare the causal plan,
+write-energy repricing, and reversing only admissions that consume a
+slot. This last comparison freezes ranks at the incoming allocation,
+which can differ from the fitted fixed-rank trajectory.
+The hindsight value lower-bounds these choices on this conditional
+problem. It gives no bound on whole-model KL or on performance with
+feedback and subsequent compression. For summaries first average the
+48 snapshots within each document. They share one trajectory.
+
+### Paired tests of memory retention
+
+For each checkpoint let $M$ be six times the number of eligible
+controls. For each signed paired effect $X$, larger values favor the
+candidate. Subtract its prespecified target $b$ to obtain surplus.
+Take tail probability $p=1/(80M)$ for each side of each comparison.
+The two checkpoint families spend 0.025 each by a union bound.
+This design covers only this experiment, without retroactive adjustment
+of earlier results. Selection of the best observed method for a
+predefined criterion is covered by simultaneous inference over its
+whole control set.
+
+Use the outer endpoints of a paired Student interval and a percentile
+bootstrap interval. The Student half-width is
+$t_{n-1,1-p}s/\sqrt n$ with the sample standard deviation of the paired
+effects. For text, use 400,000 bootstrap draws of $n$ complete documents
+with replacement, with the same indices across methods and metrics.
+The NumPy generator uses seed sequence `[6751927, 0]`. Use linear
+interpolation of the empirical quantiles. This is an approximate
+procedure. Extreme tail estimates have Monte Carlo error, and both
+approaches can be inaccurate for heavy-tailed effects.
+
+For records, each $8X_i$ is an integer between $-8$ and $8$. Let
+$z=\min_i 8X_i$ and $f(u)=\sum_i u^{8X_i-z}$. The probability mass of
+the bootstrap mean at $(nz+j)/(8n)$ is the coefficient of $u^j$
+in $f^n$ divided by $n^n$. Choose a power of 256 larger than $n^n$.
+Evaluating $f$ at this base, raising the resulting integer to $n$
+and reading consecutive digits gives all coefficients exactly, since
+their sum is $n^n$ and none can cause a carry. The
+[implementation](bench/retention_stats.py) inverts the CDF at $p$ and
+$1-p$. This removes simulation error for the percentile component.
+The resulting interval still relies on sampling assumptions for
+population coverage.
+
+**Bounded sensitivity check.** For $X_i\in[-1,1]$ put
+$Z_i=(1+X_i)/2$. At a hypothesized mean $\mu\in(0,1)$ define
+
+$$
+E(\mu)=\frac{1}{|\Lambda|}\sum_{\lambda\in\Lambda}
+       \prod_{i=1}^{n}(1-\lambda+\lambda Z_i/\mu),
+\qquad
+\Lambda=\{1,3/4\}\cup\{2^{-j}:1\le j\le10\}.
+$$
+
+At the true mean, independent observations with that common mean give
+each product expectation one. Conditional means equal to $\mu$ given
+all earlier observations also suffice. The mixture is nonnegative
+and nonincreasing in $\mu$. Markov's inequality bounds the chance of
+$E(\mu)\ge1/p$ by $p$. Invert by bisection to obtain a lower bound
+and apply the construction to $1-Z$ for the upper bound. Transform
+back to $[-1,1]$. The boundary means are degenerate. A constant
+recall contrast uses these bounds in place of zero-width empirical
+intervals. A constant unbounded contrast stops the analysis.
+For varying recall contrasts report this as a separate finite-sample
+sensitivity analysis, with the same multiplicity allocation. Its
+coverage guarantee is separate from the approximate primary intervals.
+
+For simultaneous intervals $[L_i,U_i]$, the minimum surplus lies in
+$[\min_i(L_i-b_i),\min_i(U_i-b_i)]$ whenever all intervals cover.
+For stale answers retain only the interval indexed by the control
+with highest observed corrected recall. Its target is the effect
+against that selected control. Keep all individual contrasts visible.
+The design treats site groups as exchangeable draws from a population
+of qualifying long documents. Grouping and overlap filters cannot
+guarantee independence. The reported uncertainty excludes training,
+checkpoint and implementation variation.
+
 ## Conditional sensitivity in RWKV-7
 
 Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its

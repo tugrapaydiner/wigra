@@ -669,6 +669,175 @@ The two tokenizers and read schedules differ. Treat each document as
 one observation, including all its questions. These samples are separate
 from the experiments reported above.
 
+### Prospective rank allocation on C4
+
+This is a new test of the centered recurrence. Its outcome cannot
+change the decisions for the earlier experiments. We fixed the
+following analysis before scoring either C4 sample.
+
+Use the verified C4 population and the RWKV fits under [Reproduction](#reproduction).
+Run the following from the repository root. Each CSV must have a new
+destination. Export `OUT` as a directory outside the checkout.
+
+```sh
+python -m bench.equilibrate "$DATA" "$DATA/energy.npz"
+python -m bench.stepquant "$DATA" "$DATA/stepquant.npz"
+python -m bench.quota "$DATA" "$DATA/calibration.npz" \
+  "$DATA/quotas-16-compactx8.npz" --compact --core 16 --pivots 8 --threads 2
+python -m bench.center "$DATA" "$DATA/center4.npz" --core 4
+for task in text records; do
+  python -m bench.rwkv_retention "$DATA" "$DATA/center4.npz" "$task" \
+    "$OUT/rwkv-$task.csv"
+  python -m bench.rwkv_retention "$DATA" "$DATA/center4.npz" "$task" \
+    "$OUT/replica-$task.csv" --replica
+done
+```
+
+To recompute the quality comparison, pass all disjoint native score
+files to the [validator](bench/retention_rows.py). It checks the
+ordered population identifiers, the per-document probe schedule,
+agreement with dense predictions, completeness and resource limits.
+
+```python
+import json
+import os
+from pathlib import Path
+
+from bench.retention_rows import read
+from bench.retention_stats import analyze
+from bench.rwkv_retention import PLAN
+
+root = Path(os.environ["OUT"])
+inputs = [root / f"rwkv-{task}.csv" for task in ("text", "records")]
+print(json.dumps(analyze(PLAN, read(PLAN, inputs)), indent=2, allow_nan=False))
+```
+
+The [runner](bench/rwkv_retention.py) takes optional half-open
+`--start` and `--stop` ranges of document indices. Fit once and
+use the same arrays in all ranges. Quality runs use one CPU thread,
+whole input sequences and groups of up to 64 scored positions for
+the output projection. The same frozen checkpoint scores every method
+from empty memory. The [scorer](bench/retention.py) computes log
+probabilities in double precision over the complete vocabulary.
+The dense FP32 recurrent state supplies the reference distribution.
+It is outside the state cap and ineligible to win the comparison.
+
+**Rank choice.** We compared four, eight and twelve protected
+directions with the two-direction solver, using mean divergence on
+eight WikiText-2 training windows of 384 tokens starting at article
+offset 110. We selected four. Every centered method uses that same
+basis, training calibration and packed format. Each of 24 layers
+has 32 heads and a pool of 495 residual columns. Each head reserves
+at least seven slots. A packed layer costs 73,677 bytes, including
+the counts. All tested competitors must fit 73,728 bytes and
+2,097,152 scalar products or divisions per layer and token. This
+is a common upper limit. Report the analytical bound, the shared tables,
+common token shifts and temporary workspace separately. The product
+ceiling covers memory operations and excludes the common language model
+projections.
+See the [work bound](THEORY.md#two-candidate-directions-for-the-next-write).
+
+The candidate `calibrated` estimates the cost of removing one or two directions
+in the current trial subspace. It can admit a write by taking a slot
+from another head. We require a relative reduction in mean KL for
+each of the following comparisons.
+
+| Required reduction | Controls | What the comparison tests |
+| --- | --- | --- |
+| 5% | `pace`, `step4` | Periodic groupwise INT4 and the mixed-width STEPQuant adaptation |
+| 5% | `branch16x8`, `adaptive16x8`, `causal16x8` | Earlier eight-rotation policies with fitted, adaptive and forecast-adjusted ranks |
+| 5% | `planes` | The same centered fit with ten plane rotations per write |
+| 2% | `equal`, `fixed` | The same two-direction solver with even or fitted rank limits |
+| 2% | `graph` | The ridge control with fitted limits and just the write direction |
+| 0% | `energy`, `isotropic` | Replacing admission prices with write energy or removing direction-dependent read sensitivity |
+
+The comparison with `fixed` isolates the contribution of moving rank. It can
+still rotate the resident basis. `energy` can move rank and uses
+the same two rotations as `calibrated` on identical incoming factors.
+`graph` is a one-write FastRebase adaptation. All method names refer
+to implementations in this repository, including the budget-specific
+adaptations of prior methods.
+
+#### Decision rules for continuations and corrections
+
+The [paired analysis](bench/retention_stats.py) treats one site group
+as one observation. It uses all 192 text documents for the first two
+endpoints and all 128 record documents for the other four. Each
+document has equal weight within an endpoint.
+
+* **KL.** For a required reduction `r`, the mean of
+  `(1 − r) KL(control) − KL(candidate)` must exceed zero. KL is
+  measured from the dense distribution to the tested distribution.
+  Using the difference avoids dividing by small per-document losses.
+* **Perplexity.** The mean reduction in negative log likelihood must
+  exceed `−log(1.005)`, allowing at most a 0.5% increase in perplexity.
+* **Corrected and overall recall.** Full-vocabulary top-one accuracy
+  must improve by more than one percentage point on the four changed
+  keys and separately on all eight probes.
+* **Unchanged recall.** On the other four keys the gain must exceed
+  minus one percentage point.
+* **Stale answers.** The rate of outputting the old letter on a changed
+  key must increase by less than one percentage point relative to the
+  control with the highest corrected recall. A model that seldom answers
+  with a letter can have an artificially low stale rate. All controls
+  enter the simultaneous intervals before this selection.
+
+For each endpoint other than stale answers, the candidate faces every
+eligible control. Ties in choosing a comparator use ascending method
+name. The [interval construction](THEORY.md#paired-tests-of-memory-retention)
+uses 66 two-sided comparisons for RWKV-7, including all stale contrasts.
+A quality target clears only when its simultaneous lower limit for
+surplus above the threshold is positive. An upper limit below zero
+excludes that target. Everything else is unresolved. Results for dense
+memory, accuracy restricted to 26 letters, agreement with dense logits,
+second-half KL and losses on record probes are descriptive.
+
+We require all six quality targets for a joint quality claim on a
+checkpoint. One excluded target rules out that joint target. An
+unresolved endpoint cannot establish success. Report the full family
+even if one endpoint already rules out success. A significant KL gain
+alone supports a fidelity claim only, conditional on the stated
+sampling assumptions.
+
+#### Replication and timing
+
+The first 16 indices of each task also run through a
+[NumPy recurrence](bench/ritz_replica.py) with independent factor
+updates, explicit inverses, QR factorizations, a heap and fresh INT8
+packing. Both implementations share the checkpoint, tokenizer,
+calibration data and scoring function. Report the native and NumPy
+effects on these same documents against `fixed`, including disagreements
+in their directions. A joint improvement also requires positive
+observed surpluses for KL, corrected recall and overall recall against
+that control on the replication sample in both implementations. This
+is a reproducibility check on a subset, without independent population
+evidence or external replication.
+
+On the replication text sample, the [cut audit](bench/ritz_audit.py)
+also writes `*.cuts.csv`. It freezes the inputs of each inspected
+layer after its forward pass. The [conditional comparison](THEORY.md#checking-a-cut-against-later-reads)
+separates the attainable spectral objective from actual error on the
+next eight normalized reads. All 768 snapshots are diagnostics.
+Neither later inputs nor their losses are visible to the allocator.
+
+The latency requirement is a median paired service-time ratio of
+at most 1.05 against the control with lowest mean text KL for text,
+and against each distinct winner for corrected and overall recall for
+records. Use the first eight documents per task, index eight for a
+discarded warm-up, one request at a time and four CPU threads without
+concurrent benchmark jobs. Include dense memory for context. For each
+task, permute the sorted method names on even zero-based indices and
+reverse that order on the next index. Use a fresh NumPy generator per task with seed
+sequence `[6751927, 1, t]`, with `t=0` for text and `t=1` for records.
+Start each stream empty. Prefill 496 tokens for text or 512 for records
+and measure 16 subsequent single-token calls with full output projection.
+Include reset, prefill and all 16 calls in service time. Exclude loading,
+tokenization and fitting. Report single-token times and peak resident
+memory separately. This engineering threshold is a check on the
+measured host. Eight pairs provide limited precision for a latency
+claim. A joint success requires quality, replication and latency as well
+as both resource caps.
+
 ### Evaluation protocol
 
 [The protocol](bench/protocol.json) specifies the primary comparisons,
