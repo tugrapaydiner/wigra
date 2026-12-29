@@ -12,26 +12,32 @@ import numpy as np
 
 from bench.archive import compare
 from bench.assets import digest
-from bench.coupled_reads import (
-    CASE,
-    DOCUMENTS,
-    GRAM,
-    HEADS,
-    META,
-    PLANS,
-    POSITIONS,
-    WIDTH,
-    digits,
-)
 from bench.coupled_solver import EXPANSIONS, FACTOR, Coupled, additive
 from bench.retention_archive import read_json
 from bench.retention_archive import verify as verify_rwkv
 from bench.retention_pack import write_json, write_table
 from bench.retention_report import details
 from bench.retention_rows import require
-from bench.ritz_audit import LAYERS
 
 REVISION = "9c242a1ee51a35561270a42bfcbdfe33f5e18c464fb57d85f45ba57b14b33a09"
+# Pin the replay contract here so the verifier can check an independent
+# writer and run without PyTorch, checkpoint loaders or compiled kernels.
+DOCUMENTS = 8
+LAYERS = (0, 4, 9, 14, 19, 23)
+POSITIONS = (127, 383)
+HEADS = 32
+WIDTH = 2 * HEADS + 1
+META = ("index", "unit", "layer", "position")
+PLANS = ("chosen", "energy", "frozen")
+CASE = (
+    *META,
+    "total",
+    "limits",
+    *PLANS,
+    "grid",
+    *(f"{label}{i}" for label in "ab" for i in range(3 * HEADS)),
+)
+GRAM = ("index", "layer", "position", "row", *(f"c{j}" for j in range(WIDTH)))
 NAMES = (*PLANS, "diagonal", "separate", "local")
 OUTPUT = (
     *META,
@@ -48,6 +54,10 @@ OUTPUT = (
 )
 FIGURES = (*NAMES, "lower", "upper", "rounding")
 IDENTITY = ("index", "layer", "position")
+
+
+def digits(plan):
+    return "".join(map(str, plan))
 
 
 def table(path, fields, keys):

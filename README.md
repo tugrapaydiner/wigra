@@ -1377,8 +1377,20 @@ combinations for each audited document before applying the plane cap.
 For RWKV it verifies the cut schedule, transfer counts and inequalities
 between conditional objectives.
 
-The default check needs only the evidence directory and the numerical
-analysis dependencies. `--history` checks the ancestry and selected
+To check existing tables without rebuilding the model, use the
+[numerical dependencies](#verify-the-results) and the five commands
+below. Run these from a source checkout. Set `OUT` to the directory
+containing all five evidence folders.
+
+```sh
+python -m bench.retention_archive rwkv "$OUT/rwkv"
+python -m bench.retention_archive bolt "$OUT/bolt"
+python -m bench.inverse_report "$OUT/rwkv" "$OUT/inverse"
+python -m bench.coupled_report "$OUT/rwkv" "$OUT/coupled"
+python -m bench.hidden_report "$OUT/bolt" "$OUT/hidden"
+```
+
+For the two main archives, `--history` checks ancestry and selected
 source files at the recorded revisions. `--data` also checks the
 checkpoint files, tokenizers, training and evaluation inputs and the
 contents of all fitted numerical arrays. Neither option reruns the
