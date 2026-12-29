@@ -1,9 +1,11 @@
 // Stream a value-centered diagonal-plus-rank-one recurrence without
-// materializing a transformed sequence. The state stays in SubspaceMemory.
+// materializing a transformed sequence. Both solvers use the same maps.
+#include "wigra_ritz.h"
 #include <climits>
 #include <cstdint>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 #include <subspace.h>
 
 namespace py = pybind11;
@@ -46,9 +48,9 @@ void reflect(float *x, const float *u, float *temp, int n) {
     x[i] -= temp[i];
 }
 
-py::object run(wigra::SubspaceMemory &cell, Array scale, Array gain, Array u,
-               Array q, Array k, Array v, Array decay, Array left, Array right,
-               bool trace) {
+template <class T>
+py::object run(T &cell, Array scale, Array gain, Array u, Array q, Array k,
+               Array v, Array decay, Array left, Array right, bool trace) {
   const int h = cell.heads(), d = cell.dim(), r = cell.value_dim(), e = r + 1;
   if (q.ndim() != 3 || q.shape(0) > INT_MAX || cell.uses_gate())
     throw py::value_error("expected a plain affine stream");
@@ -115,8 +117,25 @@ py::object run(wigra::SubspaceMemory &cell, Array scale, Array gain, Array u,
 } // namespace
 
 PYBIND11_MODULE(_wigra_affine, m) {
-  m.doc() = "Coordinate changes for the centered recurrent state.";
-  m.def("run", &run, py::arg("cell"), py::arg("scale").noconvert(),
+  m.doc() = "Coordinate changes and Ritz allocation for the centered recurrent "
+            "state.";
+  using Allocator = wigra::ritz::Memory;
+  py::class_<Allocator>(m, "Ritz")
+      .def(py::init<int, int, int, int, bool, bool, float, std::vector<int>,
+                    std::vector<float>, std::vector<float>, std::vector<float>,
+                    bool>())
+      .def("reset", &Allocator::reset)
+      .def("share_workspace", &Allocator::share_workspace)
+      .def_property_readonly("state_bytes", &Allocator::state_bytes)
+      .def_property_readonly("workspace_bytes", &Allocator::workspace_bytes)
+      .def_property_readonly("config_bytes", &Allocator::config_bytes);
+  m.def("run", &run<wigra::SubspaceMemory>, py::arg("cell"),
+        py::arg("scale").noconvert(), py::arg("gain").noconvert(),
+        py::arg("normal").noconvert(), py::arg("q").noconvert(),
+        py::arg("k").noconvert(), py::arg("v").noconvert(),
+        py::arg("decay").noconvert(), py::arg("left").noconvert(),
+        py::arg("right").noconvert(), py::arg("trace"));
+  m.def("run", &run<Allocator>, py::arg("cell"), py::arg("scale").noconvert(),
         py::arg("gain").noconvert(), py::arg("normal").noconvert(),
         py::arg("q").noconvert(), py::arg("k").noconvert(),
         py::arg("v").noconvert(), py::arg("decay").noconvert(),

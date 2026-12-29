@@ -8,16 +8,22 @@ import torch
 
 from wigra import matrix
 from wigra.rwkv import RWKV7
-from wigra_affine import CenteredMemory, centered_basis, key_scale, value_scale
+from wigra_affine import (
+    CenteredMemory,
+    RitzMemory,
+    centered_basis,
+    key_scale,
+    value_scale,
+)
 
 from .assets import RWKV
 from .corpus import streams
 from .quota import optimal_quotas
 
-GRID = np.array([1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 47, 51])
+GRID = np.array([1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 47, 51, 55, 59])
 BUDGET = 32 * 2304
 PRODUCTS = 32 * 65536
-PIVOTS = {12: 12, 16: 12, 20: 14, 24: 16}
+PIVOTS = {4: 10, 8: 11, 12: 12, 16: 12, 20: 14, 24: 16}
 
 
 def layout(core):
@@ -135,17 +141,30 @@ def relative(x):
     return value.astype(np.float32)
 
 
-def factory(stats, policy="calibrated"):
+def factory(stats, policy="calibrated", *, ritz=False):
     """Create a layer constructor for RWKV7.set_memory, given a loaded fit."""
     core = int(stats["core"])
     _, slots, minimum = layout(core)
-    fixed = policy in ("fixed", "equal", "rebase")
-    if policy not in ("fixed", "equal", "calibrated", "raw", "isotropic", "rebase"):
+    fixed = policy in ("fixed", "equal", "rebase", "graph")
+    options = ("fixed", "equal", "calibrated", "raw", "isotropic")
+    if policy not in options + (("energy", "graph") if ritz else ("rebase",)):
         raise ValueError("unexpected transfer policy")
     weight = np.sqrt(relative(stats["slope"]) / relative(stats["price"]))
 
     def make(i):
-        cell = CenteredMemory(
+        quotas = stats["quotas"][i]
+        if policy == "equal":
+            quotas = np.full(32, slots // 32) + (np.arange(32) < slots % 32)
+        cell_type = RitzMemory if ritz else CenteredMemory
+        params = (
+            {"energy": policy == "energy", "graph": policy == "graph"}
+            if ritz
+            else {
+                "pivots": 1 if policy == "rebase" else PIVOTS[core],
+                "rebase": policy == "rebase",
+            }
+        )
+        cell = cell_type(
             stats["basis"][i],
             core,
             stats["key"][i],
@@ -154,12 +173,13 @@ def factory(stats, policy="calibrated"):
             budget=BUDGET,
             max_products=PRODUCTS,
             floor=minimum,
-            pivots=1 if policy == "rebase" else PIVOTS[core],
             fixed=fixed,
-            rebase=policy == "rebase",
-            quotas=() if policy == "equal" else stats["quotas"][i],
+            quotas=quotas,
             anchor=0 if fixed else 3,
-            weights=weight[i] if policy in ("calibrated", "isotropic") else (),
+            weights=weight[i]
+            if policy in ("calibrated", "isotropic", "energy")
+            else (),
+            **params,
         )
         if cell.residual_columns != slots:
             raise ArithmeticError("unexpected deployed rank")

@@ -367,7 +367,7 @@ python -m bench.center "$DATA" "$DATA/center.npz" --core 16
 The [fit](bench/center.py) uses WikiText-2 training articles only.
 It estimates the read cost of changing each head's rank and fits a
 fixed quota under the same cap. Use a separate output file for each
-choice of `--core` (12, 16, 20 or 24). For example, compare two reads
+choice of `--core` (4, 8, 12, 16, 20 or 24). For example, compare two reads
 from empty state with the 16-direction fit.
 
 ```python
@@ -402,6 +402,25 @@ coordinates. It replaces plane rotations with a weighted ridge solve.
 The [product check](THEORY.md#charging-the-one-write-graph-solve)
 includes the Gram matrix, Cholesky factorization, solves and packing
 at each head's rank limit. It rejects a profile that exceeds the cap.
+
+To compare a new write with a vulnerable resident direction, use
+the [two-direction solver](wigra_ritz.h) with the same fitted prices,
+quotas, packed state and coordinate transforms.
+
+```python
+for policy in ("calibrated", "fixed", "graph", "energy"):
+    model.set_memory(factory(stats, policy, ritz=True))
+    output = model.hidden(ids)
+    cell = model.memory[0]
+    print(policy, cell.state_bytes, cell.config_bytes, cell.products)
+```
+
+Here `fixed` retains the two-direction search and holds ranks to the
+fitted limits. `graph` holds those limits and removes the resident
+candidate. `energy` retains transfers and replaces the admission price
+with the write energy. The [causal bounds](THEORY.md#two-candidate-directions-for-the-next-write)
+apply to the current unrounded cut. The implementation checks an
+arithmetic ceiling over all feasible allocations, including cold heads.
 These variants are separate from the primary comparisons above.
 
 ## NVIDIA Nemotron 3.5 Bolt E2B

@@ -20,6 +20,7 @@ setup(
             ["wigra_affine.cpp"],
             include_dirs=["cpp"],
             depends=[
+                "wigra_ritz.h",
                 "cpp/codec.h",
                 "cpp/rank.h",
                 "cpp/packet.h",

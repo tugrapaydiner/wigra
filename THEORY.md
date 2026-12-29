@@ -920,6 +920,8 @@ joint storage and arithmetic caps even for the fixed controls.
 
 | Protected directions | Maximum pivots | Residual slots | Floor per head | Bytes per layer | Product bound per layer and token |
 | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 10 | 495 | 7 | 73,677 | 1,990,256 |
+| 8 | 11 | 442 | 6 | 73,670 | 2,040,144 |
 | 12 | 12 | 386 | 6 | 73,718 | 2,065,728 |
 | 16 | 12 | 325 | 5 | 73,619 | 1,970,656 |
 | 20 | 14 | 261 | 4 | 73,663 | 2,026,672 |
@@ -963,6 +965,142 @@ checks the sum for the supplied quotas. Charging each solver at its
 actual rank limit matters because the cubic term can make a skewed
 profile infeasible even when it has the same total rank. The global
 cost of this control has no linear-in-rank guarantee.
+
+### Two candidate directions for the next write
+
+The [Ritz allocator](wigra_ritz.h) spends some of the product budget
+on a larger search than a prescribed sequence of plane rotations.
+Consider the residual immediately after the affine transition, expansion
+and current read. Let $X\in\mathbb R^{d\times n}$ denote its key factors,
+$U\in\mathbb R^{w\times n}$ the corresponding value basis, and $C$ the
+diagonal read metric in the scaled key coordinates. Define
+
+$$
+G=X^\top C X,\qquad B=(G+\lambda I)^{-1}.
+$$
+
+Use the same ridge as in the one-write control, computed on the first
+$n-1$ columns. Write $p=n$ for the final coordinate and select
+$j\in\arg\max_{i\ne p} B_{ii}$, taking the lowest index on a tie.
+The trial subspace is $\mathcal V=\operatorname{span}(Be_p,Be_j)$.
+The two columns are independent since $B$ is positive definite. With
+no innovation the final coordinate belongs to a resident. The solver
+runs only for $n$ above the floor, so $n\ge 2$.
+
+For an orthonormal basis $Q$ of $\mathcal V$, let
+$\theta_1\le\theta_2$ be the eigenvalues of $Q^\top GQ$. The corresponding
+unit directions in the original coordinates are $v_1,v_2$. A head offers
+to discard $v_1$ first, then $v_2$ if it can also donate a resident
+slot. A retained write can grow the head by one. A donor can shrink
+by at most one. The operator applies each selected orthogonal reflection
+to both factors. For a second cut it also reflects the second direction
+and removes its now-zero last coordinate.
+
+**Relation to the ridge control.** Let $A$ comprise the first $n-1$
+columns of $X$ and $z$ its last. Block elimination shows
+
+$$
+B e_p \ \propto\
+\begin{bmatrix} -(A^\top C A+\lambda I)^{-1}A^\top C z \\ 1\end{bmatrix}.
+$$
+
+Thus the single-write graph control excludes a direction in
+$\mathcal V$. The minimum Rayleigh quotient in this space cannot exceed
+its cost. The statement compares the same incoming factors, metric
+and ridge. Separate recurrences have different incoming states.
+
+**Causal bounds.** Let $\mu_i$ be the increasing eigenvalues of $G$,
+and $T=\operatorname{tr}B$. For $k=1,2$,
+
+$$
+\max(0,k^2/T-k\lambda)
+\le \sum_{i=1}^k\mu_i
+\le \sum_{i=1}^k\theta_i,\qquad
+\theta_1+\lambda \le n/T .
+$$
+
+The first inequality follows from Cauchy-Schwarz on the $k$ smallest
+shifted eigenvalues and $\sum_{i\le k}1/(\mu_i+\lambda)\le T$.
+The second follows by minimizing trace over all orthonormal $k$-frames.
+For the final bound choose an index $a$ of the largest diagonal of
+$B$. One such index is among $p,j$. The shifted Rayleigh quotient of
+$B e_a$ is $B_{aa}/(B^2)_{aa}\le 1/B_{aa}\le n/T$. All these quantities
+are functions of the prefix and fixed calibration. For each feasible
+number of removals, multiplying its lower and upper costs by the same
+positive head price and minimizing the two sums separately brackets
+the best weighted loss of an unrestricted spectral cut with those
+same rank constraints.
+
+When $U^\top U=I$, discarding a frame $V$ costs exactly
+$\operatorname{tr}(V^\top GV)$ in squared weighted matrix error.
+If $\delta=\lVert U^\top U-I\rVert_2$, the true pre-encoding cost
+is $\operatorname{tr}(V^\top GV V^\top U^\top U V)$, between
+$\max(0,1-\delta)$ and $1+\delta$ times that surrogate. These are
+exact-arithmetic results. A new INT8 encoding adds another error
+term. No ordering of packed trajectory loss or recall follows.
+
+**Pool and cold heads.** With minimum $f$ and capacity $R$, charge
+$\sum_h\max(f,r_h)$ even when some heads are empty. This reserves
+space for simultaneous activations. If the expanded charge exceeds
+$R$ by $m$, exactly $m$ units of charge must be released to reach
+capacity. Reversing all charge-increasing admissions would
+always suffice. Each available removal saves one slot and the second
+has no lower price than the first. Select the $m$ least costly offers
+with ties resolved by head and then removal order. This minimizes
+the priced surrogate among the allowed reductions. The write-energy
+ablation substitutes the input write energy for the first admission
+price and raises a smaller second price to that value, keeping the
+same rotations, rank constraints and multiplier.
+
+**Work.** Cholesky factors $G+\lambda I=LL^\top$. Squared column norms
+of $L^{-1}$ give the inverse diagonal. Only the two required columns
+of $B$ are formed. The fixed-quota graph control uses one triangular solve
+after Cholesky. With $w=63-c$, $d=64$ and $n=\min(r+1,w)$, the shared
+[product envelope](wigra_affine.py) adds the following terms per head
+to the centered transforms and compact core.
+
+| Operation | Products and divisions |
+| --- | ---: |
+| Decode, project twice, update, read and encode | $n(7d+8w+8)+8(d+w)+128$ |
+| Scale the keys and form half of $G$ | $dn+dn(n+1)/2$ |
+| Cholesky and inverse lower triangle | $n(n+1)(n+2)/3$ |
+| Inverse diagonal, two rays, orthogonalization and reduced solve | $4n^2+50n+128$ |
+| Up to two joint reflections | $4n(d+w)+12n+16$ |
+
+The cubic term covers two triangular constructions. In the next row
+one square term covers the diagonal, one forms the two columns using
+the final column's triangular sparsity, and two multiply by $G$.
+The remaining terms cover dot products, normalization, the two-by-two
+rotation and scalar prices. The bound also applies to a full head:
+it decodes $w$ incumbents but cannot append another basis vector.
+
+For the worst-case layer bound replace each rank by its reserved
+charge clipped to $w-1$. The charge polynomial is increasing and
+convex up to that cap. Moving one slot from a smaller interior rank
+to a larger one never reduces the sum. Consequently, after reserving
+the floors, fill heads to $w-1$ one at a time until the pool is
+exhausted or every head is saturated. If $f\ge w-1$ charge all heads
+at saturation. The constructor performs this check before allocating
+the state. Work per head grows as $O(dn^2+n^3+nw)$, with expected
+linear selection work over the heads and no dependence on prefix length.
+The solver shares its temporary matrices and expanded factors across
+sequential layers. In this residual pool, only packed rows and resident
+counts persist per stream.
+
+The limits below cover every legal allocation, including the graph
+and fixed controls. All use 32 heads per layer. The 32-bit resident
+counts are included in the byte column. The fitted frame, read metric,
+prices, quotas and scratch arrays have separate size counters.
+The total product cap is 2,097,152 per layer and token.
+
+| Protected directions | Residual slots | Floor per head | Bytes per layer | Product bound |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 495 | 7 | 73,677 | 2,096,534 |
+| 8 | 442 | 6 | 73,670 | 1,925,694 |
+| 12 | 386 | 6 | 73,718 | 1,677,174 |
+| 16 | 325 | 5 | 73,619 | 1,547,038 |
+| 20 | 261 | 4 | 73,663 | 1,388,122 |
+| 24 | 192 | 3 | 73,664 | 1,270,576 |
 
 ## Conditional sensitivity in RWKV-7
 

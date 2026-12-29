@@ -346,3 +346,141 @@ class CenteredMemory:
         args = q, k, v, decay, left, right
         _check_inputs(args, self._scale.shape, self._gain.shape[1])
         return _centered(self._memory, self._scale, self._gain, self._u, *args, trace)
+
+
+def _head_products(core, rank):
+    """Conservative single-head charge at the incoming residual rank."""
+    d, e = 64, 63
+    n, w = rank + 1, e - core
+    transforms = 4 * d + 6 * (e + 1) + 2
+    base = core_products(1, d, e, core, compact=True, conditioned=False)
+    update = n * (7 * d + 8 * w + 8) + 8 * (d + w) + 128
+    gram = d * n + d * n * (n + 1) // 2
+    triangular = n * (n + 1) * (n + 2) // 6
+    search = 2 * triangular + 4 * n * n + 2 * n + 48 * n + 128
+    rotations = 4 * n * (d + w) + 12 * n + 16
+    return transforms + base + update + gram + search + rotations
+
+
+def ritz_products(heads, core, slots, floor):
+    """Maximum layer bound with a reserved minimum per head, even at reset."""
+    args = heads, core, slots, floor
+    if any(not isinstance(x, (int, np.integer)) for x in args):
+        raise TypeError("expected integer dimensions and capacity")
+    heads, core, slots, floor = map(int, args)
+    top = 63 - core
+    if not (
+        1 <= heads <= 128
+        and 1 <= core < 63
+        and 1 <= floor <= top
+        and heads * floor <= slots <= heads * top
+    ):
+        raise ValueError("infeasible residual pool")
+    # The full complement has no room for another basis vector.
+    # The worst cost is reached at n=min(rank+1,63-core).
+    top -= 1
+    slots = min(slots, heads * top)
+    if top <= floor:
+        return heads * _head_products(core, top)
+    full, extra = divmod(slots - heads * floor, top - floor)
+    low = _head_products(core, floor)
+    return (
+        full * _head_products(core, top)
+        + (heads - full) * low
+        + _head_products(core, floor + extra)
+        - low
+    )
+
+
+class RitzMemory(CenteredMemory):
+    """A centered INT8 pool with two candidate directions per head.
+
+    The candidate span contains the one-write ridge direction and a second
+    direction from the inverse Gram diagonal. Both decisions are made before
+    rounding. The full layer shares one byte cap and one product cap per token.
+    Set fixed=True and graph=True for the one-direction ridge control.
+    Set energy=True to price admission using the squared write norm.
+    Each RWKV-7 head uses 64 key and 64 value coordinates.
+    """
+
+    def __init__(
+        self,
+        basis,
+        core,
+        scale,
+        metric,
+        value_gain,
+        *,
+        budget,
+        max_products,
+        quotas,
+        floor=1,
+        fixed=False,
+        energy=False,
+        graph=False,
+        anchor=3.0,
+        weights=(),
+    ):
+        from _wigra_affine import Ritz
+
+        from wigra.memory import reflectors
+
+        gain = np.array(value_gain, dtype=np.float32, order="C", copy=True)
+        self._scale = np.array(scale, dtype=np.float32, order="C", copy=True)
+        frame = np.asarray(basis, dtype=np.float32)
+        cost = np.asarray(metric, dtype=np.float64)
+        if (
+            gain.ndim != 2
+            or gain.shape[-1] != 64
+            or gain.shape != self._scale.shape
+            or cost.shape != gain.shape
+        ):
+            raise ValueError("expected one scale and metric per channel")
+        if not np.all((self._scale >= 1 / 16) & (self._scale <= 16)):
+            raise ValueError("invalid key scales")
+        h = len(gain)
+        if frame.shape != (h, 63, 63) or not np.allclose(
+            frame @ frame.transpose(0, 2, 1), np.eye(63), atol=1e-5
+        ):
+            raise ValueError("expected orthonormal frames in 63 dimensions")
+        q = np.asarray(quotas)
+        if q.shape != (h,) or q.dtype.kind not in "iu":
+            raise ValueError("expected integer quotas per head")
+        n = sum(map(int, q))
+        self.products = ritz_products(h, core, n, floor)
+        if not self.products <= max_products:
+            raise ValueError("pool exceeds product cap")
+        core = int(core)
+        expected = h * (4 + 68 * core) + (135 - core) * n
+        if not expected <= budget:
+            raise ValueError("pool exceeds storage cap")
+        self.residual_columns = n
+        self._gain = gain
+        self._u = _reflector(gain).astype(np.float32)
+        metric = cost / self._scale.astype(np.float64) ** 2
+        vectors = reflectors(frame, core)
+        self._memory = Ritz(
+            h,
+            core,
+            n,
+            int(floor),
+            fixed,
+            energy,
+            anchor,
+            q.tolist(),
+            list(weights) if len(weights) else [1.0] * h,
+            metric.ravel().tolist(),
+            vectors.ravel().tolist(),
+            graph,
+        )
+        self.state_bytes = self._memory.state_bytes
+        if self.state_bytes != expected:
+            raise ArithmeticError("inconsistent packed capacity")
+        self.config_bytes = (
+            self._memory.config_bytes
+            + self._scale.nbytes
+            + gain.nbytes
+            + self._u.nbytes
+        )
+        work = 4 * self._scale.size + 2 * h * 63 + 64
+        self.workspace_bytes = self._memory.workspace_bytes + work * 4
