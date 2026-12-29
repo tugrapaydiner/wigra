@@ -459,6 +459,20 @@ iterations to the write coordinate alone. The implementation adapts the
 removal rule to the value side of a packed RWKV state and compresses
 the prompt from the first token.
 
+For an alternative that can remove two weak resident directions,
+pass `pivoted=True` to `RitzMemory`. It chooses a diagonal pivot on
+the inverse Gram matrix, then another after subtracting the first
+column's contribution. If the allocator chooses one removal, the
+write direction still competes with the weakest direction of the
+pair. This option works with either iteration count and with fixed or
+movable rank limits. It is incompatible with `graph=True`.
+
+The [second price bound](THEORY.md#a-bounded-second-removal-price)
+does not assume the write has any overlap with the two weakest
+directions. The bound concerns the current regularized projection.
+The default solver and the predeclared C4 comparisons keep their
+original choice of directions.
+
 ## NVIDIA Nemotron 3.5 Bolt E2B
 
 The [Bolt adapter](wigra/bolt.py) runs the BF16 text tower with the stock

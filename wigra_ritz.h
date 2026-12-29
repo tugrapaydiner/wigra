@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <dense.h>
 #include <memory>
 #include <numeric>
@@ -37,6 +38,7 @@ inline double normalize(Vec &x, int n) {
 
 struct Trial {
   int start = 0, n = 0, drops = 0;
+  bool alternate = false;
   double first = 0, second = 0, trace = 0, ridge = 0;
   Vec a, b;
 };
@@ -67,8 +69,53 @@ struct Search {
     }
     normalize(t.b, n);
   }
+  // inv[i] is column i of L^-1, which is zero above its diagonal.
+  double entry(int i, int j, int n) const {
+    double s = 0;
+    for (int k = std::max(i, j); k < n; ++k)
+      s += inv[i][k] * inv[j][k];
+    return s;
+  }
+  void pivot(Trial &t, int n, int p, double peak) const {
+    // Take column p of B and maximize the remaining Schur diagonal.
+    int q = -1;
+    double high = -1;
+    for (int i = 0; i < n; ++i) {
+      t.a[i] = entry(i, p, n);
+      if (i == p)
+        continue;
+      double a = t.b[i] - t.a[i] * t.a[i] / peak;
+      if (a > high) {
+        q = i;
+        high = a;
+      }
+    }
+    if (q < 0 || !(high > 0))
+      throw std::overflow_error("singular inverse pivot");
+    for (int i = 0; i < n; ++i)
+      t.b[i] = entry(i, q, n);
+  }
+  void single(Trial &t, int n, uint8_t *bytes) {
+    // The graph direction is parallel to the final row of L^-1.
+    // Its shifted quotient is the reciprocal squared row norm.
+    Vec &v = lower[0];
+    for (int i = 0; i < n; ++i)
+      v[i] = inv[i][n - 1];
+    double sq = inner(v, v, n);
+    double cost = std::max(0., 1. / sq - t.ridge);
+    if (cost >= t.first)
+      return;
+    double scale = 1. / std::sqrt(sq);
+    for (int i = 0; i < n; ++i)
+      v[i] *= scale;
+    std::memcpy(bytes, v.data(), n * sizeof(double));
+    t.alternate = true;
+    t.second += t.first - cost;
+    t.first = cost;
+  }
   void solve(const float *x, int step, int n, const float *root, Trial &t,
-             bool graph = false, bool iterate = false) {
+             bool graph = false, bool iterate = false,
+             uint8_t *spare = nullptr) {
     if (n < 1 || n > D)
       throw std::logic_error("invalid active dimension");
     double sum = 0;
@@ -132,18 +179,24 @@ struct Search {
           a += lower[i][l] * u[l];
         u[i] = -a * lower[i][i];
       }
-      double h = inner(u, u, n);
+      double h = spare ? entry(j, j, n) : inner(u, u, n);
+      if (spare)
+        t.b[j] = h;
       t.trace += h;
-      if (j < n - 1 && h > peak) {
+      if ((spare || j < n - 1) && h > peak) {
         other = j;
         peak = h;
       }
     }
-    // One ray reproduces the single-write graph. The second tests a
-    // resident coordinate chosen without seeing any subsequent read.
-    for (int i = 0; i < n; ++i) {
-      t.a[i] = inv[i][n - 1] * inv[n - 1][n - 1];
-      t.b[i] = inner(inv[i], inv[other], n);
+    if (spare)
+      pivot(t, n, other, peak);
+    else {
+      // One ray reproduces the single-write graph. The second tests a
+      // resident coordinate chosen without seeing any subsequent read.
+      for (int i = 0; i < n; ++i) {
+        t.a[i] = inv[i][n - 1] * inv[n - 1][n - 1];
+        t.b[i] = inner(inv[i], inv[other], n);
+      }
     }
     orthogonalize(t, n);
     if (iterate) {
@@ -178,6 +231,8 @@ struct Search {
     }
     if (!std::isfinite(aa + bb + gap))
       throw std::overflow_error("invalid projected loss");
+    if (spare)
+      single(t, n, spare);
   }
 };
 struct Move {
@@ -211,7 +266,7 @@ class Memory {
     return rank;
   }
   int h, c, w, slots, floor;
-  bool fixed, energy, graph;
+  bool fixed, energy, graph, pivoted;
   float anchor;
   Codec key, value;
   MatrixMemory core;
@@ -259,6 +314,7 @@ class Memory {
 
     t.n = r;
     t.drops = 0;
+    t.alternate = false;
     t.first = t.second = 0;
     float k2 = dot(k, k, D);
     for (int j = 0; j < r; ++j) {
@@ -300,11 +356,16 @@ class Memory {
     }
     return (total + sq) * k2;
   }
-  void plan(int i, int r, Trial &t, float write, bool iterate) {
+  void plan(int i, int r, Trial &t, float write, bool iterate, int src) {
     if (t.n <= floor || (fixed && t.n <= quotas[i]))
       return;
+    // Expansion has consumed the old rows for this head. For n>=2 at
+    // least n-1 rows are available. Each has at least 73 bytes.
+    if (pivoted &&
+        size_t(r * (key.stride + value.stride)) < t.n * sizeof(double))
+      throw std::logic_error("insufficient column storage");
     ws->search.solve(slot(t.start), D + w, t.n, root.data() + D * i, t, graph,
-                     iterate);
+                     iterate, pivoted ? row(src) : nullptr);
     if (fixed) {
       t.drops = t.n - quotas[i];
       return;
@@ -337,6 +398,17 @@ class Memory {
     }
   }
   void commit(int *ranks, float *loss) {
+    // Restore all selected single-cut directions before repacking any
+    // head. Earlier heads may have moved the next head's destination.
+    if (pivoted) {
+      int src = 0;
+      for (int i = 0; i < h; ++i) {
+        auto &t = ws->plan[i];
+        if (t.drops == 1 && t.alternate)
+          std::memcpy(t.a.data(), row(src), t.n * sizeof(double));
+        src += counts[i];
+      }
+    }
     int start = 0;
     for (int i = 0; i < h; ++i) {
       Trial &t = ws->plan[i];
@@ -369,10 +441,10 @@ public:
          bool unweighted, float strength, std::vector<int> limits,
          std::vector<float> weights, std::vector<float> metric,
          std::vector<float> frame, bool ridge, int64_t budget = 0,
-         std::vector<int> charges = {})
+         std::vector<int> charges = {}, bool pair_pivot = false)
       : h(valid(heads, 128)), c(valid(rank, E - 1)), w(E - c), slots(capacity),
         floor(minimum), fixed(hold), energy(unweighted), graph(ridge),
-        anchor(strength), key(D, 8), value(E - rank, 8),
+        pivoted(pair_pivot), anchor(strength), key(D, 8), value(E - rank, 8),
         core(heads, D, rank, D, 8, "gated"), root(std::move(metric)),
         priority(std::move(weights)), quotas(std::move(limits)),
         allowance(budget), work(std::move(charges)) {
@@ -380,7 +452,7 @@ public:
         int(work.size()) != ((allowance > 0 && !graph) ? w + 1 : 0) ||
         std::any_of(work.begin(), work.end(), [](int x) { return x <= 0; }))
       throw std::invalid_argument("invalid iteration charges");
-    if ((fixed && energy) || (graph && !fixed))
+    if ((fixed && energy) || (graph && !fixed) || (pivoted && graph))
       throw std::invalid_argument("invalid estimator policy");
     if (h < 1 || h > 128 || c < 1 || c >= E || floor < 1 || floor > w ||
         floor * h > slots || slots > w * h || int(quotas.size()) != h ||
@@ -465,7 +537,7 @@ public:
       // expand copies the residual input before writing to y.
       float price = expand(t, src, r, q + a, k + a, out + c, out + c, decay + a,
                            left + a, right + a);
-      plan(i, r, t, price, iterate);
+      plan(i, r, t, price, iterate, src);
       std::copy_n(ws->y.data() + c * i, c, out);
       rotate(i, out, true);
       charge += std::max(t.n - t.drops, floor);

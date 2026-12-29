@@ -414,6 +414,8 @@ class RitzMemory(CenteredMemory):
     With iterations=3, apply two more inverse steps to the trial span
     when every head can be refined within the layer product cap.
     The fixed graph control can always afford those two steps.
+    With pivoted=True, take a diagonal pivot and a second pivot on
+    the Schur complement. A single cut can still use the write ray.
     Each RWKV-7 head uses 64 key and 64 value coordinates.
     """
 
@@ -433,6 +435,7 @@ class RitzMemory(CenteredMemory):
         energy=False,
         graph=False,
         iterations=1,
+        pivoted=False,
         anchor=3.0,
         weights=(),
     ):
@@ -478,6 +481,10 @@ class RitzMemory(CenteredMemory):
                     int(max_products), max(self.products, h * table[-1])
                 )
             options = (self.products, table)
+        if pivoted:
+            if graph:
+                raise ValueError("the graph control cannot select a pivot pair")
+            options = (*(options or (0, [])), True)
         expected = h * (4 + 68 * core) + (135 - core) * n
         if not expected <= budget:
             raise ValueError("pool exceeds storage cap")

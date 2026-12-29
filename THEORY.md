@@ -1214,6 +1214,174 @@ would admit refinement at every allocation. The maximum increases
 from 2,096,682 at 475 to 2,105,912 at 476. The guard lets the allocator
 retain all 495 slots while still refining less concentrated profiles.
 
+### A bounded second removal price
+
+The failure with $G=\operatorname{diag}(0,1,M)$ is a choice of starting
+coordinates. More inverse steps leave the missing direction untouched.
+We can control the second price with two diagonal pivots while retaining
+the write direction as a separate option for one removal.
+
+Use the same $G,B,\lambda$ and increasing eigenvalues $\mu_i$ of $G$
+as above. For $n\ge2$ let $p$ maximize $B_{pp}=a$ over **all** indices.
+Remove that column's contribution and let $j\ne p$ maximize the remaining
+diagonal. Use the smallest maximizing index at each step.
+
+$$
+D=B-\frac{Be_p e_p^\top B}{a},\qquad d=D_{jj},\qquad
+E=[e_p,e_j].
+$$
+
+These are the first two steps of diagonally pivoted Cholesky on $B$.
+Compute the two Ritz prices $\theta_1\le\theta_2$ on the span of $BE$,
+with optional inverse iterations as above. Both pivots are chosen
+before applying those iterations.
+
+**Proposition.** In exact arithmetic, without any gap or initial
+overlap assumption,
+
+$$
+\theta_1+\lambda \le \frac{1}{a}
+\le \frac{n}{\operatorname{tr} B}\le n(\mu_1+\lambda),
+\qquad
+\theta_2+\lambda\le\frac{2}{d}\le 2(n-1)(\mu_2+\lambda).
+$$
+
+For the first inequality, test $Be_p$. For the second, $D$ is
+positive semidefinite and its $p$th row and column vanish. A nonzero
+vector in the span of two leading eigenvectors of $B$ can be chosen
+orthogonal to $Be_p$. Its quotient under $D$ equals its quotient under
+$B$, which is at least $1/(\mu_2+\lambda)$. Thus
+$(n-1)d\ge\operatorname{tr} D\ge1/(\mu_2+\lambda)$.
+For $C=E^\top BE$, we have $\det C=ad$ and
+$\operatorname{tr} C\le2a$, so $\lambda_{\min}(C)\ge d/2$.
+Also $E^\top B^2E\succeq C^2$ by orthogonal projection. On any nonzero
+vector $BEz$ the quotient of $G+\lambda I$ satisfies
+
+$$
+\frac{z^\top C z}{z^\top E^\top B^2 E z}
+\le \frac{z^\top C z}{z^\top C^2 z}\le\frac{2}{d}.
+$$
+
+Take the maximum over $z$. Additional inverse steps can only reduce
+both Ritz prices. For the diagonal example, the pivots are 1 and 2 and
+the second price is one for every $M>1$.
+
+**Dimension dependence.** There is a sharper uniform result. For $n=2$
+the pair spans the full space, so set $c_1(2)=c_2(2)=1$.
+For $m=n-2\ge1$ define
+$c_1(n)=\min(m+1,\max(3,m))$ and $c_2(n)=2m$.
+Then
+
+$$
+\theta_i+\lambda \le c_i(n)(\mu_i+\lambda),\qquad i=1,2.
+$$
+
+Set $S=\{p,j\}$ and write $U$ for its complement. Form the rank-two
+Nyström approximation $FF^\top$ with $F=BEC^{-1/2}$, for the proof
+only. The remainder $R=B-FF^\top$ is the Schur complement after both
+pivots, padded with zeros on $S$. Its diagonals on $U$ are at most $d$,
+since the second pivot only subtracts a positive semidefinite term from
+$D$. Thus $0\preceq R\preceq md P_U$ for coordinate projector $P_U$.
+If $s_1\ge s_2$ are the eigenvalues of $F^\top F$, then
+$F^\top B^{-1}F=I$. The shifted Ritz values before refinement are exactly
+$1/s_1,1/s_2$. Also $F_S^\top F_S=C$, so
+$s_1\ge a\ge d$ and $s_2\ge d/2$.
+
+For the second price take a right singular vector $h$ of $F$ for
+$s_2^{1/2}$ and put $v=Fh$. Removing the first singular component of
+$FF^\top$ is a rank-one change. Hence $\beta_2$, the second largest
+eigenvalue of $B$, is at most $\lambda_{\max}(vv^\top+R)$. We have
+$\|v_U\|^2\le s_2-d/2$, so
+
+$$
+(v^\top x)^2\le
+2s_2\|x_S\|^2+(2s_2-d)\|x_U\|^2.
+$$
+
+Adding the remainder gives
+$\beta_2\le 2s_2+(m-1)d\le 2m s_2$.
+For the top eigenvalue, take any unit $h$ instead. The same calculation
+with $s_1$ and a maximum over $h$ gives $\beta_1\le(m+1)s_1$.
+If $m\ge3$, the identity $\det C=ad$ gives
+$\lambda_{\min}(C)\ge ad/s_1\ge d^2/s_1$. Therefore
+$\|v_U\|^2\le 2(s_1-d)$. Apply $(b+c)^2\le 3b^2+3c^2/2$
+to the two inner products on $S$ and $U$. Adding $md\|x_U\|^2$
+bounds the quotient by $m s_1$ for every unit $x$. Inverting the
+shifted Ritz values and using monotonicity under refinement proves
+both assertions.
+
+The second constant is sharp over positive definite $B$, including
+after any number of inverse iterations. Fix $a>1$, $0<\epsilon<1$
+and take block diagonal $B$ with blocks
+
+$$
+\begin{pmatrix}a&\sqrt{a(a-1)}\\ \sqrt{a(a-1)}&a\end{pmatrix}
+\quad\text{and}\quad
+(1-\epsilon)\big[(1-\epsilon){\bf 1}{\bf 1}^\top+\epsilon I_m\big].
+$$
+
+The selected coordinates are 1 and 2, with $d=1$. Their span is
+invariant and $s_2=a-\sqrt{a(a-1)}$ tends to $1/2$. The unselected
+block has leading eigenvalue tending to $m$ as $\epsilon$ tends to
+zero. The ratio $\beta_2/s_2$ thus approaches $2m$. Replacing the
+first block by $I_2$ gives the limiting ratio $m$ for the first
+price when $m\ge3$. These examples allow arbitrary positive shifts
+with $B^{-1}-\lambda I\succeq0$. They establish sharpness over
+that class. The fixed ridge prescription may restrict the attainable
+ratios on a checkpoint.
+
+**Keeping a separate write option.** Let $g$ be the quotient of $G$
+on $Be_n$. Offer total costs
+$C_0=0,\ C_1=\min(\theta_1,g),\ C_2=\theta_1+\theta_2$.
+For one cut use the direction that attains $C_1$. For two cuts use
+the Ritz pair. These actions need not be nested. The increments
+are still ordered since $C_2\ge2C_1$, so selecting the cheapest
+marginal offers remains exact for this menu. When the write direction
+wins the first comparison, the second **increment** can exceed
+$\theta_2$. The second Ritz bound applies to the pair through its
+total cost.
+
+With the usual projected prices (excluding the energy ablation),
+let $w_h>0$ be the head weights. Let $k_h^*$ minimize the weighted
+spectral cost under the same head limits and total number of removals.
+Write $\widehat L$ for the optimal weighted cost on the menu. Applying
+the two bounds to the feasible choice $k^*$ gives
+
+$$
+\widehat L\le
+\sum_h w_h\left[
+{\bf 1}_{k_h^*\ge1} c_1(n_h)(\mu_{h1}+\lambda_h)
++{\bf 1}_{k_h^*=2} c_2(n_h)(\mu_{h2}+\lambda_h)
+-k_h^*\lambda_h\right].
+$$
+
+Ignore absent terms for heads with no legal action. This comparison
+uses unrounded factors, the same metric and a single incoming state.
+The ridge offsets matter even for a zero spectral optimum. Neither this
+bound nor the one-cut option guarantees a better packed trajectory.
+
+**Cost and storage.** Write $W=L^{-1}$ with $LL^\top=G+\lambda I$.
+A diagonal entry of $B=W^\top W$ uses a squared column norm. Forming
+the diagonal and the two selected columns uses at most
+$3n(n+1)/2$ products, starting each inner product at its first possible
+nonzero term. Only $n-1$ scalar Schur updates are needed. The last
+row $v^\top$ of $W$ is proportional to the write direction and
+$g=1/\|v\|^2-\lambda$. Recovering this alternative costs at most
+$2n+2$ products and divisions. With $2n^2$ products for the two Gram
+multiplications, allow another $8n+2$ for
+orthogonalization, $3n$ for the reduced quadratic form, $4n$ to mix
+the two directions and 128 scalar products or divisions for prices,
+ridge and the small eigensolve. Even with two operations per Schur
+update, this fits the original $4n^2+50n+128$ allowance for $n\ge2$.
+Iteration charges are unchanged.
+
+The [kernel](wigra_ritz.h) stages the optional direction in the old
+packed rows of that head after expansion has read them. A solve with
+$n\ge2$ has already read at least $n-1$ rows, each of at least 73
+bytes. Since $73(n-1)\ge8n$, they hold the direction in double precision.
+All selected alternatives are restored before repacking the first
+head. This keeps the same byte limits even when rank moves between heads.
+
 ### Checking a cut against later reads
 
 The [cut audit](bench/ritz_audit.py) compares policies on the same
