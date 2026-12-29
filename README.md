@@ -304,6 +304,49 @@ $(r_h^*+0.5)/(r_h+0.5)$, where $r_h^*$ is its fitted quota and $r_h$ its
 incoming rank. This permits transfers while discouraging large deviations
 from the fitted profile.
 
+### Equilibrated recurrent states
+
+[Key equilibration](wigra_affine.py) changes the coordinates in which
+the core and residual factors are rounded. The inverse change on reads
+and the transported loss metric preserve the unrounded recurrence and
+rank prices. A [rounding bound](THEORY.md#equilibrating-the-key-coordinates)
+gives a fourth-root scaling rule. The published primary comparisons use
+the original coordinates.
+
+After fitting the RWKV calibration and compact eight-rotation quotas
+below, collect the row energies on the same eight training passages.
+
+```sh
+export DATA
+python -m bench.equilibrate "$DATA" "$DATA/energy.npz"
+```
+
+The following factory uses those quotas as a soft prior, with a ceiling
+of 2,304 state bytes and 65,536 products per head pooled over a layer.
+Pass it to `RWKV7` or to `model.set_memory`. For a fixed-rank control,
+set `fixed=True` and `anchor=0`.
+
+```python
+import os
+from pathlib import Path
+
+import numpy as np
+from bench.recurrent import calibration
+from wigra_affine import EquilibratedMemory, key_scale
+
+data = Path(os.environ["DATA"])
+stats, quotas = calibration(data, ["adaptive16x8"], compact=True)
+with np.load(data / "energy.npz") as table:
+    scale = key_scale(table["power"])
+
+def equilibrated(i):
+    return EquilibratedMemory(
+        stats["heads"][i], 16, scale[i], stats["full"][i],
+        budget=32 * 2304, max_products=32 * 65536, floor=5, cap=48,
+        pivots=8, quotas=quotas["2304_16x8"][i], anchor=1,
+    )
+```
+
 ## NVIDIA Nemotron 3.5 Bolt E2B
 
 The [Bolt adapter](wigra/bolt.py) runs the BF16 text tower with the stock

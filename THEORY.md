@@ -733,6 +733,67 @@ across three layers follows the [shared basis method](https://arxiv.org/abs/2612
 A second variant fits each layer separately. The uncentered covariance
 uses readouts before normalization, gating and projection.
 
+### Equilibrating the key coordinates
+
+For $S_t=A_tS_{t-1}+k_tv_t^\top$ with
+$A_t=\operatorname{diag}(a_t)+l_tr_t^\top$, let
+$D=\operatorname{diag}(s_i)$ have positive entries. The state $X_t=DS_t$
+obeys the same type of transition under
+
+$$
+(k,l,r,q)\longmapsto (Dk,Dl,D^{-1}r,D^{-1}q).
+$$
+
+Indeed, $D A_t D^{-1}=\operatorname{diag}(a_t)+(Dl_t)(D^{-1}r_t)^\top$.
+The rank and the read $X_t^\top D^{-1}q_t=S_t^\top q_t$ are unchanged.
+For a future read metric $C$, transport it to $D^{-1} C D^{-1}$.
+This preserves the loss of every corresponding perturbation $D\Delta$
+and hence the ordering of the unrounded allocation offers on the same
+state. The value frame and all scalar quota priors stay fixed. Leaving
+the metric unchanged would instead reweight the offers. This identity
+assumes exact arithmetic and identical external inputs. It does not
+equate two independently rounded state histories.
+
+**A bound for the core coefficients.** Fix an orthonormal value frame
+$E$ for the core and a diagonal rounding metric $W=\operatorname{diag}(w_i)$
+with positive weights. Consider encoding each column of $DS_t E$ with
+its own symmetric integer scale, largest code $L$ and nearest rounding.
+Let $R_t$ be the error in the original coordinates after undoing $D$.
+With exact scale arithmetic and zero columns represented exactly,
+
+$$
+\begin{aligned}
+|(R_t)_{ij}| &\le \frac{\max_k s_k |(S_t E)_{kj}|}{2 L s_i},\\
+\sum_t \|W^{1/2} R_t\|_F^2
+&\le \frac{1}{4 L^2}
+\left(\sum_i w_i/s_i^2\right)\left(\sum_i m_i s_i^2\right),
+\qquad m_i=\sum_t \|(S_t)_{i,:}\|_2^2 .
+\end{aligned}
+$$
+
+The second inequality bounds each squared maximum by the sum of squares
+and uses $EE^\top\preceq I$. When all $m_i>0$, Cauchy–Schwarz gives
+the minimum of the product as $(\sum_i\sqrt{w_i m_i})^2$, attained at
+$s_i\propto(w_i/m_i)^{1/4}$. This optimizes a bound on local rounding
+on a prescribed trajectory. It excludes the error of coding the
+complement, propagation through later writes and changes to the model
+inputs. In particular it gives no perplexity guarantee.
+
+The [implementation](wigra_affine.py) defaults to $W=I$ for this bound.
+It estimates $m_i$ offline on dense states, divides $m_i/w_i$ by its head
+mean with a denominator floor of $10^{-20}$, floors the ratio at
+$10^{-6}$, and normalizes the gains to unit root mean square before
+clipping them to $[1/16,16]$. These safeguards can change the optimum.
+The deployed metric for rank transfers still uses the calibrated $C$.
+Like [SmoothQuant](https://arxiv.org/abs/2211.10438), this uses a diagonal
+change of coordinates. Here both sides of the transition and the future
+read metric must transform together.
+
+For $H$ heads of key width $d_k$, equilibration costs $4Hd_k$ extra
+products or divisions per token. The operator deducts them before sizing
+the rank pool. It stores $4Hd_k$ additional bytes of shared FP32 scales
+and uses four one-token work arrays, with no additional recurrent state.
+
 ## Conditional sensitivity in RWKV-7
 
 Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its
