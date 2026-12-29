@@ -1375,12 +1375,34 @@ ridge and the small eigensolve. Even with two operations per Schur
 update, this fits the original $4n^2+50n+128$ allowance for $n\ge2$.
 Iteration charges are unchanged.
 
-The [kernel](wigra_ritz.h) stages the optional direction in the old
-packed rows of that head after expansion has read them. A solve with
-$n\ge2$ has already read at least $n-1$ rows, each of at least 73
-bytes. Since $73(n-1)\ge8n$, they hold the direction in double precision.
-All selected alternatives are restored before repacking the first
-head. This keeps the same byte limits even when rank moves between heads.
+**Storing pending cuts.** Each head needs up to two directions for a
+double cut and one alternative for a single cut. They must survive
+until the global allocation is known. The [kernel](wigra_ritz.h)
+decodes and expands a head before reusing its old packed rows. A head
+with no legal cut needs no saved direction. Otherwise $n\ge2$ and at
+least $n-1$ rows have been consumed. Each row has $64+w$ signed bytes
+and two FP32 scales, with $w\ge1$. Thus
+
+$$
+(72+w)(n-1)\ \ge\ 73(n-1)\ \ge\ 24n.
+$$
+
+This fits three vectors of $n$ doubles without rounding. A head offers
+a second removal only when it grew from above the floor. The two
+directions are saved together in that case. Fixed quotas allow at most
+one removal. Each head writes inside its own old range. After deciding
+the cuts, the kernel reads the selected directions and reflects the
+expanded factors for every head before repacking any of them. This
+ordering prevents a new slot from overwriting a later head's directions.
+
+For $H$ heads and $R$ residual slots, at most $R+H$ expanded directions
+exist. Saving at most three vectors and restoring at most two therefore
+copies at most $40(R+H)$ bytes of direction data per layer update.
+The product count is unchanged. On a build with 32-byte decisions and
+1,072-byte trials, replacing $H$ full trials by one trial and $H$
+decisions saves $1040H-1072$ bytes of shared workspace. This saves
+32,208 bytes at 32 heads and costs 32 additional bytes at one head.
+The state carried across updates is unchanged.
 
 ### Checking a cut against later reads
 

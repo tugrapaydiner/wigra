@@ -36,10 +36,14 @@ inline double normalize(Vec &x, int n) {
   return u;
 }
 
-struct Trial {
+struct Decision {
   int start = 0, n = 0, drops = 0;
   bool alternate = false;
-  double first = 0, second = 0, trace = 0, ridge = 0;
+  double first = 0, second = 0;
+};
+
+struct Trial : Decision {
+  double trace = 0, ridge = 0;
   Vec a, b;
 };
 
@@ -244,8 +248,9 @@ struct Move {
 };
 struct Workspace {
   Search search;
+  Trial trial;
   std::vector<float> factors, x, y;
-  std::vector<Trial> plan;
+  std::vector<Decision> plan;
   std::vector<Move> offers;
   std::array<float, D> temp;
   std::array<float, D + E> extra;
@@ -254,8 +259,8 @@ struct Workspace {
     offers.reserve(2 * h);
   }
   size_t size() const {
-    return sizeof(search) + sizeof(temp) + sizeof(extra) + bytes(factors) +
-           bytes(x) + bytes(y) + bytes(plan) + bytes(offers);
+    return sizeof(search) + sizeof(trial) + sizeof(temp) + sizeof(extra) +
+           bytes(factors) + bytes(x) + bytes(y) + bytes(plan) + bytes(offers);
   }
 };
 
@@ -359,13 +364,17 @@ class Memory {
   void plan(int i, int r, Trial &t, float write, bool iterate, int src) {
     if (t.n <= floor || (fixed && t.n <= quotas[i]))
       return;
-    // Expansion has consumed the old rows for this head. For n>=2 at
-    // least n-1 rows are available. Each has at least 73 bytes.
-    if (pivoted &&
-        size_t(r * (key.stride + value.stride)) < t.n * sizeof(double))
+    // The old rows of this head are dead. Each expanded rank n >= 2
+    // releases at least 73(n-1) bytes, enough for three n-vectors.
+    const size_t size = t.n * sizeof(double);
+    if (size_t(r * (key.stride + value.stride)) < 3 * size)
       throw std::logic_error("insufficient column storage");
+    auto data = row(src);
     ws->search.solve(slot(t.start), D + w, t.n, root.data() + D * i, t, graph,
-                     iterate, pivoted ? row(src) : nullptr);
+                     iterate, pivoted ? data + 2 * size : nullptr);
+    std::memcpy(data, t.a.data(), size);
+    if (!fixed && t.n > r && r > floor)
+      std::memcpy(data + size, t.b.data(), size);
     if (fixed) {
       t.drops = t.n - quotas[i];
       return;
@@ -382,7 +391,7 @@ class Memory {
     if (t.n > r && r > floor)
       ws->offers.push_back({std::max(a, t.second) * multiplier, i, 1});
   }
-  void cut(Trial &t, Vec &u, int n, Vec *next) {
+  void cut(const Decision &t, Vec &u, int n, Vec *next) {
     u[n - 1] += std::copysign(1., u[n - 1]);
     double scale = -2. / inner(u, u, n);
     auto z = ws->extra.data();
@@ -398,24 +407,29 @@ class Memory {
     }
   }
   void commit(int *ranks, float *loss) {
-    // Restore all selected single-cut directions before repacking any
-    // head. Earlier heads may have moved the next head's destination.
-    if (pivoted) {
-      int src = 0;
-      for (int i = 0; i < h; ++i) {
-        auto &t = ws->plan[i];
-        if (t.drops == 1 && t.alternate)
-          std::memcpy(t.a.data(), row(src), t.n * sizeof(double));
-        src += counts[i];
+    // Finish the cuts before packing. A head gaining a slot can
+    // overwrite another head's pending directions in the old layout.
+    int src = 0;
+    auto &a = ws->trial.a;
+    auto &b = ws->trial.b;
+    for (int i = 0; i < h; ++i) {
+      const auto &t = ws->plan[i];
+      if (t.drops) {
+        auto data = row(src);
+        const size_t size = t.n * sizeof(double);
+        bool single = t.drops == 1 && t.alternate;
+        std::memcpy(a.data(), single ? data + 2 * size : data, size);
+        if (t.drops == 2)
+          std::memcpy(b.data(), data + size, size);
+        cut(t, a, t.n, t.drops == 2 ? &b : nullptr);
+        if (t.drops == 2)
+          cut(t, b, t.n - 1, nullptr);
       }
+      src += counts[i];
     }
     int start = 0;
     for (int i = 0; i < h; ++i) {
-      Trial &t = ws->plan[i];
-      if (t.drops > 0)
-        cut(t, t.a, t.n, t.drops == 2 ? &t.b : nullptr);
-      if (t.drops == 2)
-        cut(t, t.b, t.n - 1, nullptr);
+      const auto &t = ws->plan[i];
       int k = t.n - t.drops;
       counts[i] = k;
       if (ranks)
@@ -530,7 +544,7 @@ public:
     bool iterate = refine_layer();
     int src = 0, bank = 0, charge = 0;
     for (int i = 0; i < h; ++i) {
-      auto &t = ws->plan[i];
+      auto &t = ws->trial;
       t.start = bank;
       int a = D * i, r = counts[i];
       auto out = y + E * i;
@@ -538,6 +552,7 @@ public:
       float price = expand(t, src, r, q + a, k + a, out + c, out + c, decay + a,
                            left + a, right + a);
       plan(i, r, t, price, iterate, src);
+      ws->plan[i] = t;
       std::copy_n(ws->y.data() + c * i, c, out);
       rotate(i, out, true);
       charge += std::max(t.n - t.drops, floor);

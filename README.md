@@ -425,6 +425,16 @@ apply to the current unrounded cut. The implementation checks an
 arithmetic ceiling over all feasible allocations, including cold heads.
 These variants are separate from the primary comparisons above.
 
+The solver [stores pending cuts](THEORY.md#a-bounded-second-removal-price)
+in the old packed rows after decoding each head. For 32 heads, four
+protected directions and 495 residual slots, the shared numerical workspace
+including coordinate transforms falls from 444,624 to 412,416 bytes
+on the Linux x86-64 build. The packed state remains 73,677 bytes per
+layer. Use `cell.workspace_bytes` to inspect the current layout.
+The C4 quality and service revisions retain the earlier layout.
+To reproduce the previous workspace size use revision
+`dd1c1dd2eed6480324fe28706419e194d14ef3e412cd7386a380ae82f11de959`.
+
 To refine both removal directions, set `iterations=3` on `RitzMemory`.
 The [work check](THEORY.md#refining-the-removal-subspace-within-a-work-limit)
 sums the charges at the incoming ranks before each layer update.
