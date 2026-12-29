@@ -918,6 +918,14 @@ excludes that target. Everything else is unresolved. Results for dense
 memory, accuracy restricted to 26 letters, agreement with dense logits,
 second-half KL and losses on record probes are descriptive.
 
+**Uncertainty in recall.** The main rule uses approximate intervals.
+Even an exact bootstrap distribution can miss rare gains or losses.
+A [counterexample and power bound](THEORY.md#how-much-can-128-paired-documents-establish)
+show why this matters at 128 documents. Read each recall decision
+alongside its bounded-mean sensitivity interval. Only the latter has a
+finite-sample coverage guarantee under the stated assumptions. Both
+are reported under the original rules for each model.
+
 We require all six quality targets for a joint quality claim on a
 checkpoint. One excluded target rules out that joint target. An
 unresolved endpoint cannot establish success. Report the full family

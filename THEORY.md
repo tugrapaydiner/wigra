@@ -1629,6 +1629,82 @@ of qualifying long documents. Grouping and overlap filters cannot
 guarantee independence. The reported uncertainty excludes training,
 checkpoint and implementation variation.
 
+#### How much can 128 paired documents establish?
+
+The record intervals above can miss rare differences even when we
+compute the entire bootstrap law exactly. Consider a single comparison
+of corrected recall. Independently on each document let the candidate
+gain four correct answers with probability $1/74$, lose one answer with
+probability $1/74$ and tie otherwise. Then $X$ takes values
+$1,-1/4,0$ and its mean is $3/296$, above the target $0.01$.
+
+Suppose a sample contains losses and ties but no wins. If $a$ is its
+fraction of losses, every resampled mean is nonpositive. The paired
+Student upper endpoint is
+
+$$
+\frac{-a+t\sqrt{a(1-a)/127}}4
+\ \le\ \frac{\sqrt{1+t^2/127}-1}{8}
+\ <\ 0.00765 .
+$$
+
+The first inequality follows by applying Cauchy–Schwarz to the unit
+vector $(1-2a,2\sqrt{a(1-a)})$. Both critical values are below four.
+For instance, the Student density at zero is below
+$1/\sqrt{2\pi}<0.4$, since Cauchy–Schwarz gives
+$\Gamma(x+1/2)^2\le\Gamma(x)\Gamma(x+1)$ at $x=127/2$.
+Bounding the density at $x\ge4$ by $x/4$ times itself and integrating gives an upper
+tail at four below $0.4(127/504)(127/143)^{63}<1/7680$.
+
+This sample contains two distinct values, so the constant-sample safeguard does not apply.
+Even the larger of the two upper endpoints excludes the true gain.
+The event has probability
+
+$$
+(73/74)^{128}-(72/74)^{128}-(1/74)^{128}>0.145 .
+$$
+
+Negating every difference gives the corresponding false clearance
+at a margin of $-0.01$. These are examples on the allowed support,
+not estimates of the error rate for either model. They explain why
+the bounded intervals matter even for nonconstant differences.
+
+**A power limit for bounded differences.** Consider any test that
+clears the threshold $b$ with probability at most $p$ for every
+i.i.d. law on the allowed support with mean at most $b$. Take a law
+$P$ with mean $d>b$, where $-1<b<1$, and set
+$\rho=(1+b)/(1+d)$. The law $Q=\rho P+(1-\rho)\delta_{-1}$ has mean
+$b$. With probability $\rho^n$ the entire sample under $Q$ comes
+from $P$. Thus even a randomized test has power at most
+
+$$
+\min\{1,\ p[(1+d)/(1+b)]^n\}.
+$$
+
+The analogous bound for excluding $b$ when $d<b$ replaces the ratio
+by $(1-d)/(1-b)$. These bounds assume that a document with either
+extreme difference is allowed. They concern one contrast at the
+specified tail allocation. Stronger modeling assumptions or a different
+allocation can change them.
+
+| Tail allocation | RWKV-7 | Bolt |
+| --- | ---: | ---: |
+| $p$ | $1/5280$ | $1/7680$ |
+| Upper bound on power at $n=128$, $d=0.02$, $b=0.01$ | 0.067% | 0.046% |
+| Necessary documents for 80% power at those effects | 848 | 886 |
+| Necessary documents for 80% power to exclude $b=0.01$ at $d=0$ | 831 | 868 |
+
+The counts round $\log(0.8/p)$ divided by the corresponding log ratio
+up to an integer. They are necessary conditions. A particular test
+can require many more documents. In particular, on an all-tie sample
+a deterministic upper limit with this uniform guarantee must reach
+at least $1-p^{1/n}$, about 6.48 or 6.75 percentage points at $n=128$.
+Otherwise assign a positive probability between the reported limit
+and $1-p^{1/n}$ to a gain of one, with ties elsewhere. The all-tie
+sample alone then exceeds the permitted error probability. The paired Student
+and percentile envelope has no such uniform guarantee. The finite-sample
+sensitivity check has one under the assumptions above.
+
 ## Conditional sensitivity in RWKV-7
 
 Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its
