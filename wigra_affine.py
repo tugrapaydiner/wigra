@@ -392,6 +392,17 @@ def ritz_products(heads, core, slots, floor):
     )
 
 
+def iteration_charges(core):
+    """Three inverse iterations at each possible incoming residual rank."""
+    if not isinstance(core, (int, np.integer)) or not 1 <= core < 63:
+        raise ValueError("invalid protected rank")
+    width = 63 - int(core)
+    return [
+        _head_products(int(core), n - 1) + 4 * n * n + 20 * n + 4
+        for n in (min(rank + 1, width) for rank in range(width + 1))
+    ]
+
+
 class RitzMemory(CenteredMemory):
     """A centered INT8 pool with two candidate directions per head.
 
@@ -400,6 +411,9 @@ class RitzMemory(CenteredMemory):
     rounding. The full layer shares one byte cap and one product cap per token.
     Set fixed=True and graph=True for the one-direction ridge control.
     Set energy=True to price admission using the squared write norm.
+    With iterations=3, apply two more inverse steps to the trial span
+    when every head can be refined within the layer product cap.
+    The fixed graph control can always afford those two steps.
     Each RWKV-7 head uses 64 key and 64 value coordinates.
     """
 
@@ -418,6 +432,7 @@ class RitzMemory(CenteredMemory):
         fixed=False,
         energy=False,
         graph=False,
+        iterations=1,
         anchor=3.0,
         weights=(),
     ):
@@ -451,6 +466,18 @@ class RitzMemory(CenteredMemory):
         if not self.products <= max_products:
             raise ValueError("pool exceeds product cap")
         core = int(core)
+        if not isinstance(iterations, (int, np.integer)) or iterations not in (1, 3):
+            raise ValueError("expected one or three inverse iterations")
+        options = ()
+        if iterations == 3:
+            if not isinstance(max_products, (int, np.integer)):
+                raise ValueError("expected an integer product limit")
+            table = [] if graph else iteration_charges(core)
+            if table:
+                self.products = min(
+                    int(max_products), max(self.products, h * table[-1])
+                )
+            options = (self.products, table)
         expected = h * (4 + 68 * core) + (135 - core) * n
         if not expected <= budget:
             raise ValueError("pool exceeds storage cap")
@@ -472,6 +499,7 @@ class RitzMemory(CenteredMemory):
             metric.ravel().tolist(),
             vectors.ravel().tolist(),
             graph,
+            *options,
         )
         self.state_bytes = self._memory.state_bytes
         if self.state_bytes != expected:

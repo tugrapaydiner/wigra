@@ -124,6 +124,9 @@ PYBIND11_MODULE(_wigra_affine, m) {
       .def(py::init<int, int, int, int, bool, bool, float, std::vector<int>,
                     std::vector<float>, std::vector<float>, std::vector<float>,
                     bool>())
+      .def(py::init<int, int, int, int, bool, bool, float, std::vector<int>,
+                    std::vector<float>, std::vector<float>, std::vector<float>,
+                    bool, int64_t, std::vector<int>>())
       .def("reset", &Allocator::reset)
       .def("share_workspace", &Allocator::share_workspace)
       .def_property_readonly("state_bytes", &Allocator::state_bytes)

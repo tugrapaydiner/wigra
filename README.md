@@ -425,6 +425,40 @@ apply to the current unrounded cut. The implementation checks an
 arithmetic ceiling over all feasible allocations, including cold heads.
 These variants are separate from the primary comparisons above.
 
+To refine both removal directions, set `iterations=3` on `RitzMemory`.
+The [work check](THEORY.md#refining-the-removal-subspace-within-a-work-limit)
+sums the charges at the incoming ranks before each layer update.
+If three iterations would exceed the layer budget, the solver uses
+one iteration for every head. The original default is one iteration.
+
+```python
+from bench.center import BUDGET, PRODUCTS, layout, relative
+from wigra_affine import RitzMemory
+
+core = int(stats["core"])
+_, _, floor = layout(core)
+price = np.sqrt(relative(stats["slope"]) / relative(stats["price"]))
+
+def refined(i):
+    return RitzMemory(
+        stats["basis"][i], core, stats["key"][i],
+        stats["metric"][i], stats["value"][i],
+        budget=BUDGET, max_products=PRODUCTS,
+        quotas=stats["quotas"][i], floor=floor, weights=price[i],
+        iterations=3,
+    )
+
+model.set_memory(refined)
+output = model.hidden(ids)
+```
+
+The [ReBasis](https://arxiv.org/abs/2612.27979) control uses the same
+constructor with `fixed=True`, `graph=True`, `anchor=0` and no weights.
+Replace the metric with `np.ones((32, 64))`. This applies three inverse
+iterations to the write coordinate alone. The implementation adapts the
+removal rule to the value side of a packed RWKV state and compresses
+the prompt from the first token.
+
 ## NVIDIA Nemotron 3.5 Bolt E2B
 
 The [Bolt adapter](wigra/bolt.py) runs the BF16 text tower with the stock

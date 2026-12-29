@@ -1102,6 +1102,118 @@ The total product cap is 2,097,152 per layer and token.
 | 20 | 261 | 4 | 73,663 | 1,388,122 |
 | 24 | 192 | 3 | 73,664 | 1,270,576 |
 
+### Refining the removal subspace within a work limit
+
+[ReBasis](https://arxiv.org/abs/2612.27979) tracks a moving subspace,
+reads before truncation and drops a direction of low energy. Its fused
+decode algorithm estimates the weakest direction with three inverse
+iterations and a reflection. We use this idea on the **value** side
+of RWKV-7. Coordinatewise decay and the erase term transform the keys
+and preserve the span of incumbent values. Hence a single value
+innovation still suffices. Assuming scalar decay to preserve an
+orthonormal key basis would change the transition.
+
+In this adaptation, start empty and compress every write, including
+prefill. Use the common protected core, equilibration, INT8 packing,
+fitted residual counts and full pre-truncation read. Hold the quotas
+fixed. In the unweighted control the metric before key scaling is the
+identity. The reduced Gram is $G=X^\top W X$, where $W$ undoes the
+change of key units. With $B=(G+\lambda I)^{-1}$ and the ridge used
+above, take the unit vector along $B^3 e_n$ and drop it by a Householder
+reflection. This choice of start, ridge, double-precision Cholesky
+solves, packed storage and treatment of prefill specify the adaptation.
+The original experiments use FP32 factors, dense prompt processing
+and a GPU kernel on other architectures. Packing can perturb
+orthogonality. We distinguish the compressed objective from the actual
+state error.
+
+**Two directions.** Let $j$ be the resident coordinate selected by
+the inverse diagonal. Apply $B$ twice to the span of $Be_n,Be_j$,
+orthogonalizing between applications. Compute the two ordered
+Ritz values in this new span. Pass both prices to the original allocator
+and charge the same transfer costs and floors. The rule uses only the
+state at this write. If just one direction is available there is no
+two-dimensional choice.
+
+Both prices are nonincreasing for a fixed incoming state in exact
+arithmetic. In an eigenbasis of $G$, write a nonzero vector $z$ with
+normalized squared weights $p_i$ and eigenvalues $\gamma_i$. The change
+in its Rayleigh quotient under one application of $B$ is
+
+$$
+\frac{\operatorname{Cov}_p(\gamma_i,(\gamma_i+\lambda)^{-2})}
+     {\mathbb E_p[(\gamma_i+\lambda)^{-2}]} \le 0.
+$$
+
+For the sign, expand twice the covariance as the mean product of
+differences on two independent draws. One factor is increasing in the
+eigenvalue and the other decreasing. The map $B$ is invertible and
+therefore maps every $j$-dimensional subspace of the trial span to
+a $j$-dimensional subspace of its image. Taking a maximum quotient over
+that subspace and a minimum over the choice of subspace proves the
+claim for each ordered Ritz value by Courant–Fischer. With the same
+metric, the new span contains the three-step single ray. Its lower
+Ritz value can be no larger than the loss of that ray. These statements
+concern the unrounded projected problem. They give no ordering of
+errors on different trajectories or future logits.
+
+**Subspace error.** Suppose $n>2$, $\gamma_1\le\cdots\le\gamma_n$,
+and $\gamma_2<\gamma_3$. Write $U_1$ for the first two eigenvectors
+and $U_2$ for the rest, in an orthonormal eigenbasis. Set $E=[e_n,e_j]$
+and suppose $U_1^\top E$ is
+invertible. For $k$ inverse iterations the largest angle $\theta_k$
+between the trial span and $\operatorname{range} U_1$ satisfies
+
+$$
+\tan\theta_k\le
+\left(\frac{\gamma_2+\lambda}{\gamma_3+\lambda}\right)^k
+\left\|U_2^\top E (U_1^\top E)^{-1}\right\|_2.
+$$
+
+Indeed, express $B^k E$ in this eigenbasis. Right multiplication by
+the inverse of its top block leaves the identity above a block
+$F$ with norm bounded by the right side. The span is the graph of $F$,
+so its largest tangent is $\|F\|_2$. For $i=1,2$ restrict the leading
+block to the first $i$ coordinates. Any unit vector on this smaller
+graph has squared tail at most $\sin^2\theta_k$. Its quotient is at
+most $\gamma_i+(\gamma_n-\gamma_i)\sin^2\theta_k$. Minimax gives the
+same upper bound on Ritz value $i$. This requires overlap. For example,
+with $G=\operatorname{diag}(0,1,M)$ and $M>1$ the rule picks $j=1$.
+The second price stays at $M$ for every iteration, even though the
+second eigenvalue is one. This head can overprice a second removal
+by an arbitrarily large factor.
+
+**Budget guard.** For $n$ active columns, two triangular substitutions
+cost $n(n+1)$ products and divisions. Two normalizations cost $4n+2$,
+and the two projection passes on the second vector cost $4n$.
+Two extra rounds therefore add at most $4n^2+20n+4$ products per head.
+The fixed single-ray control fits in the original two-ray allowance
+even with three iterations. Its initial back substitution costs at most
+$n(n+1)/2$, the two extra applications $2n(n+1)$, normalization
+$6n+3$ and the Rayleigh quotient $n^2+n$. Their sum is below
+$4n^2+50n+128$ for $n\ge1$. It needs only one triangular factorization.
+
+For the two-ray option precompute the work allowance at every incoming
+rank $r$ with $n=\min(r+1,63-c)$. Before the layer update sum the
+entries at the actual counts. Use all three iterations only if the sum
+fits the layer limit. Otherwise use the original trial space, whose
+worst-case charge was checked at construction. The precheck adds one
+integer table access and accumulation per head. The table and its
+limit cost $4(64-c)+8$ shared bytes per layer on the measured platform.
+The two substitutions reuse the current trial vectors and the
+Cholesky factor. No additional stream state or permanent workspace
+is required. Across any $T$ tokens the total charge is at most $T$
+times the cap even for adversarial sequences of rank transfers.
+
+For the four-direction layout, the augmented charge remains convex
+up to saturation. The same exchange argument gives a maximum of
+2,185,782 at five residual ranks of 58, one of 23 and 26 of seven.
+At that allocation the guard charges 2,096,534 for the original
+search. With the same floor, a pool of at most 475 residual slots
+would admit refinement at every allocation. The maximum increases
+from 2,096,682 at 475 to 2,105,912 at 476. The guard lets the allocator
+retain all 495 slots while still refining less concentrated profiles.
+
 ### Checking a cut against later reads
 
 The [cut audit](bench/ritz_audit.py) compares policies on the same

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <dense.h>
 #include <memory>
 #include <numeric>
@@ -45,8 +46,29 @@ struct Trial {
 struct Search {
   Mat gram, lower, inv;
 
+  void refine(Vec &x, int n) const {
+    // Apply (G + ridge I)^-1 without forming the inverse.
+    // The diagonal of lower contains reciprocal pivots.
+    for (int i = 0; i < n; ++i)
+      x[i] = (x[i] - inner(lower[i], x, i)) * lower[i][i];
+    for (int i = n - 1; i >= 0; --i) {
+      double a = x[i];
+      for (int j = i + 1; j < n; ++j)
+        a -= lower[j][i] * x[j];
+      x[i] = a * lower[i][i];
+    }
+  }
+  static void orthogonalize(Trial &t, int n) {
+    normalize(t.a, n);
+    for (int pass = 0; pass < 2; ++pass) {
+      double a = inner(t.a, t.b, n);
+      for (int i = 0; i < n; ++i)
+        t.b[i] -= a * t.a[i];
+    }
+    normalize(t.b, n);
+  }
   void solve(const float *x, int step, int n, const float *root, Trial &t,
-             bool graph = false) {
+             bool graph = false, bool iterate = false) {
     if (n < 1 || n > D)
       throw std::logic_error("invalid active dimension");
     double sum = 0;
@@ -86,6 +108,12 @@ struct Search {
         t.a[i] = -a * lower[i][i];
       }
       normalize(t.a, n);
+      if (iterate) {
+        for (int pass = 0; pass < 2; ++pass) {
+          refine(t.a, n);
+          normalize(t.a, n);
+        }
+      }
       t.first = 0.;
       for (int i = 0; i < n; ++i)
         t.first += t.a[i] * inner(gram[i], t.a, n);
@@ -117,13 +145,14 @@ struct Search {
       t.a[i] = inv[i][n - 1] * inv[n - 1][n - 1];
       t.b[i] = inner(inv[i], inv[other], n);
     }
-    normalize(t.a, n);
-    for (int pass = 0; pass < 2; ++pass) {
-      double a = inner(t.a, t.b, n);
-      for (int i = 0; i < n; ++i)
-        t.b[i] -= a * t.a[i];
+    orthogonalize(t, n);
+    if (iterate) {
+      for (int pass = 0; pass < 2; ++pass) {
+        refine(t.a, n);
+        refine(t.b, n);
+        orthogonalize(t, n);
+      }
     }
-    normalize(t.b, n);
     double aa = 0, ab = 0, bb = 0;
     for (int i = 0; i < n; ++i) {
       auto u = inner(gram[i], t.a, n), v = inner(gram[i], t.b, n);
@@ -190,6 +219,17 @@ class Memory {
   std::vector<_Float16> vectors;
   std::vector<float> scale, root, priority;
   std::vector<int> quotas, counts;
+  int64_t allowance;
+  std::vector<int> work;
+
+  bool refine_layer() const {
+    if (!allowance || graph)
+      return allowance > 0;
+    int64_t total = 0;
+    for (int count : counts)
+      total += work[count];
+    return total <= allowance;
+  }
   std::vector<uint8_t> packed;
 
   void rotate(int head, float *v, bool inverse) const {
@@ -260,10 +300,11 @@ class Memory {
     }
     return (total + sq) * k2;
   }
-  void plan(int i, int r, Trial &t, float write) {
+  void plan(int i, int r, Trial &t, float write, bool iterate) {
     if (t.n <= floor || (fixed && t.n <= quotas[i]))
       return;
-    ws->search.solve(slot(t.start), D + w, t.n, root.data() + D * i, t, graph);
+    ws->search.solve(slot(t.start), D + w, t.n, root.data() + D * i, t, graph,
+                     iterate);
     if (fixed) {
       t.drops = t.n - quotas[i];
       return;
@@ -327,12 +368,18 @@ public:
   Memory(int heads, int rank, int capacity, int minimum, bool hold,
          bool unweighted, float strength, std::vector<int> limits,
          std::vector<float> weights, std::vector<float> metric,
-         std::vector<float> frame, bool ridge)
+         std::vector<float> frame, bool ridge, int64_t budget = 0,
+         std::vector<int> charges = {})
       : h(valid(heads, 128)), c(valid(rank, E - 1)), w(E - c), slots(capacity),
         floor(minimum), fixed(hold), energy(unweighted), graph(ridge),
         anchor(strength), key(D, 8), value(E - rank, 8),
         core(heads, D, rank, D, 8, "gated"), root(std::move(metric)),
-        priority(std::move(weights)), quotas(std::move(limits)) {
+        priority(std::move(weights)), quotas(std::move(limits)),
+        allowance(budget), work(std::move(charges)) {
+    if (allowance < 0 ||
+        int(work.size()) != ((allowance > 0 && !graph) ? w + 1 : 0) ||
+        std::any_of(work.begin(), work.end(), [](int x) { return x <= 0; }))
+      throw std::invalid_argument("invalid iteration charges");
     if ((fixed && energy) || (graph && !fixed))
       throw std::invalid_argument("invalid estimator policy");
     if (h < 1 || h > 128 || c < 1 || c >= E || floor < 1 || floor > w ||
@@ -380,7 +427,8 @@ public:
   }
   size_t config_bytes() const {
     return bytes(vectors) + bytes(scale) + bytes(root) + bytes(priority) +
-           bytes(quotas) + sizeof(anchor);
+           bytes(quotas) + sizeof(anchor) + bytes(work) +
+           (allowance ? sizeof(allowance) : 0);
   }
   size_t workspace_bytes() const { return core.workspace_bytes() + ws->size(); }
   bool share_workspace(const Memory &other) {
@@ -407,6 +455,7 @@ public:
     core.step(q, k, ws->x.data(), nullptr, nullptr, ws->y.data(), nullptr,
               nullptr, decay, left, right);
     ws->offers.clear();
+    bool iterate = refine_layer();
     int src = 0, bank = 0, charge = 0;
     for (int i = 0; i < h; ++i) {
       auto &t = ws->plan[i];
@@ -416,7 +465,7 @@ public:
       // expand copies the residual input before writing to y.
       float price = expand(t, src, r, q + a, k + a, out + c, out + c, decay + a,
                            left + a, right + a);
-      plan(i, r, t, price);
+      plan(i, r, t, price, iterate);
       std::copy_n(ws->y.data() + c * i, c, out);
       rotate(i, out, true);
       charge += std::max(t.n - t.drops, floor);
