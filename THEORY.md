@@ -1814,8 +1814,66 @@ best split and partial index. Reconstructing its choices is linear. ∎
 
 This result is exact for the prescribed menu and arithmetic in the reals.
 The [implementation](cpp/packet.h) forms the dots in FP32 and accumulates
-their products and the prefix sums in FP64. It need not find the best
+their products in FP64. It need not find the best
 plane if the plane itself were optimized after rounding.
+
+#### Selecting a single capacity without sorting
+
+The preceding construction gives optimal costs for every possible
+number of pair removals. A live update needs only one capacity. The
+[packet allocator](cpp/packet.h) finds it with one order statistic,
+linear scans and $O(H)$ storage.
+
+Replace each discounted pair $(0,a_i,b_i)$ by two offers at $b_i/2$.
+Keep the single offers from the proof of Proposition 6, including the
+two increments of a convex list. Break a tie by preferring singles to
+pairs, then by head and then by increment number. Each pair occupies
+two consecutive positions. The sum of the $K$ lowest prices is a lower
+bound since the first removal from a discounted pair really costs
+$a_i>b_i/2$. If the boundary splits no pair this bound is attained.
+
+Otherwise let $j$ be the split head and $q=b_j/2$. Discard the selected
+half temporarily. There are now $K-1$ selected offers, with $s$ singles
+and $p$ full pairs. Let $S$ and $P$ be those selected singles and pairs.
+The exact extra cost, relative to their total, is the smallest of four
+numbers, ignoring unavailable moves.
+
+| Move | Extra cost |
+| --- | --- |
+| Add the cheapest remaining single | $\min_{u\notin S} c_u$ |
+| Make one removal from an unselected pair, possibly $j$ | $\min_{i\notin P} a_i$ |
+| Take both offers at $j$ and return a second removal from $P$ | $b_j+\min_{i\in P}(a_i-b_i)$ |
+| Take both offers at $j$ and return the most expensive selected single | $b_j-\max_{u\in S} c_u$ |
+
+Here $u$ ranges over single offers of cost $c_u$, and $i$ over
+discounted pairs. Returning a tied single in reverse selection order
+preserves precedence.
+
+*Proof.* If there is no partially used pair in the optimum, the
+difference between the number of selected singles and $s$ must be odd.
+For at least $s+1$ singles it suffices to consider exactly $s+1$.
+Replacing two more singles by the next full pair cannot increase cost,
+since those singles each cost at least $q$ and the available pair costs
+at most $2q$. The converse exchange reduces any solution with at most
+$s-1$ singles to $s-1$ singles without increasing cost. These boundary
+solutions give the first and last moves.
+
+If an optimum uses a partial pair $i$, it uses only one by Proposition 6.
+Set aside its true first cost and delete both copies of $i$ from the
+relaxed list. The cheapest $K-1$ remaining offers can be taken without
+splitting a pair. If $i\notin P$, these offers are $S$ and $P$.
+If $i\in P$, replace its two copies by the two copies of $j$. Thus
+the middle two moves cover every partial solution. This proves
+optimality for the given prices, including negative prices and ties.
+
+The boundary splits a pair exactly when the first unselected offer
+in sorted order is its second copy. A partition around that order
+statistic suffices. The C++ implementation doubles the comparison
+prices by addition, compares local cost changes and uses
+`std::nth_element`, with linear average comparison count. A worst-case
+linear selection primitive gives the corresponding worst-case bound
+in the comparison model. The argument is in real arithmetic. Results
+can depend on floating-point rounding near a tie.
 
 For a diagonal metric the extra arithmetic allowance over $P(R)$ is
 
@@ -1827,9 +1885,10 @@ Per incumbent this covers one more key decoding and up to four pairs of
 dots with preweighted atoms. The head allowance covers decoding and
 weighting these atoms, their mutual products and the innovation terms.
 As in the plane budget, comparisons and data movement are outside this
-count. Total update work is $O((R+H)(d_k+d_v)+H\log H)$, with no term
-depending on context length. The additional working arrays use
-$O(H+d_k+d_v)$ space. The carried state format is unchanged.
+count. The sorted implementation takes $O((R+H)(d_k+d_v)+H\log H)$
+work per update. Selection reduces this to $O((R+H)(d_k+d_v))$ on
+average. Neither expression depends on context length. The working
+arrays use $O(H+d_k+d_v)$ space. The carried state format is unchanged.
 
 ### How a prediction error can change the allocation
 

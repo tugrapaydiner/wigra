@@ -1574,6 +1574,16 @@ after decoding and uses an [exact two-removal solver](THEORY.md#allocation-after
 The sum of rank units is fixed before comparing the prices. The original
 plane rule and this extension share the carried state format.
 
+The [single-capacity algorithm](THEORY.md#selecting-a-single-capacity-without-sorting)
+replaces two sorts with one partition and a correction for a split pair.
+On x86-64 with GCC and libstdc++, the 32-head `packet16` configuration
+uses 54,084 bytes of shared workspace, down from 55,244. The change
+saves 1,160 bytes per workspace, shared across all 24 layers. The carried
+state stays at 2,162,112 bytes. To reproduce the archived workspace
+and timing measurements with the previous allocator, use revision
+`37bbfd057e0d95a250bdd3e1a07c71a003e3567e0ec6b17cae3701ddaf7a1a5c`.
+The archived times do not measure the selection algorithm.
+
 These comparisons are supplementary. At 2,304 bytes per head and 65,536
 products per head, the eight-head stream can carry 255 four-bit columns
 with the original rule or 235 with encoded prices. `capped4` uses the

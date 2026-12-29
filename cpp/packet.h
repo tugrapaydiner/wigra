@@ -22,24 +22,17 @@ class PacketPrices {
   };
   std::vector<Menu> menus;
   std::vector<float> terms;
-  struct Removal {
-    double cost;
+  struct Offer {
+    double price;
+    // Orders 0 and 1 are single increments. Orders 2 and 3 form a
+    // discounted pair, adjacent even if other heads have the same price.
     int head, order;
-    bool operator<(const Removal &b) const {
-      return std::tie(cost, head, order) < std::tie(b.cost, b.head, b.order);
+    bool operator<(const Offer &b) const {
+      return std::tuple(price, order >= 2, head, order) <
+             std::tuple(b.price, b.order >= 2, b.head, b.order);
     }
   };
-  struct Pair {
-    double both, first;
-    int head;
-    bool operator<(const Pair &b) const {
-      return std::tie(both, head) < std::tie(b.both, b.head);
-    }
-  };
-  std::vector<Removal> singles;
-  std::vector<Pair> pairs;
-  std::vector<double> prefix;
-  std::vector<int> cheapest;
+  std::vector<Offer> offers;
 
   double product(const Atom &a, const Atom &b) const {
     return double(dot(a.weighted, b.key, d)) * dot(a.value, b.value, e);
@@ -47,14 +40,11 @@ class PacketPrices {
 
 public:
   PacketPrices(int heads, int keys, int values)
-      : h(heads), d(keys), e(values), menus(h), terms(4 * (2 * d + e) + d + e),
-        prefix(h + 1), cheapest(h) {
-    singles.reserve(2 * h);
-    pairs.reserve(h);
+      : h(heads), d(keys), e(values), menus(h), terms(4 * (2 * d + e) + d + e) {
+    offers.reserve(2 * h);
   }
   size_t bytes_used() const {
-    return bytes(menus) + bytes(terms) + bytes(prefix) + bytes(cheapest) +
-           bytes(singles) + bytes(pairs);
+    return bytes(menus) + bytes(terms) + bytes(offers);
   }
   void set_scale(int head, float scale) { menus[head].scale = scale; }
   float *save() { return terms.data() + 4 * (2 * d + e); }
@@ -156,11 +146,10 @@ public:
         if (m.deferred)
           m.maximum = 0;
     }
-    // Split monotone chains into individual prices. A strict discount
-    // on the second removal makes the two a pair. At most one such pair
-    // is partially used in any optimum.
-    singles.clear();
-    pairs.clear();
+    // Replace each discounted pair by two copies of its average.
+    // Use twice the price throughout selection. At most one pair
+    // straddles the boundary of the cheapest "need" increments.
+    offers.clear();
     for (int i = 0; i < h; ++i) {
       const auto &m = menus[i];
       const int start = plans[i].drops;
@@ -168,64 +157,87 @@ public:
         continue;
       const double a = m.cost[start + 1] - m.cost[start];
       if (m.maximum == start + 2) {
-        if (m.cost[2] < a + a) {
-          pairs.push_back({m.cost[2], a, i});
+        const double both = m.cost[2];
+        if (both < a + a) {
+          offers.push_back({both, i, 2});
+          offers.push_back({both, i, 3});
           continue;
         }
-        singles.push_back({std::max(a, m.cost[2] - a), i, 1});
+        const double b = std::max(a, both - a);
+        offers.push_back({b + b, i, 1});
       }
-      singles.push_back({a, i, 0});
+      offers.push_back({a + a, i, 0});
     }
-    std::sort(singles.begin(), singles.end());
-    std::sort(pairs.begin(), pairs.end());
-    const int ns = int(singles.size()), np = int(pairs.size());
-    prefix[0] = 0;
-    for (int i = 0; i < std::min(ns, need); ++i)
-      prefix[i + 1] = prefix[i] + singles[i].cost;
-    // For a partial pair outside the selected prefix, use a suffix minimum.
-    for (int i = np - 1; i >= 0; --i) {
-      cheapest[i] = i;
-      if (i + 1 < np && pairs[cheapest[i + 1]].first < pairs[i].first)
-        cheapest[i] = cheapest[i + 1];
-    }
-
-    double best = std::numeric_limits<double>::infinity();
-    int single_count = -1, pair_count = 0, partial = -1;
-    auto consider = [&](int n, int full, int half, double cost) {
-      if (n >= 0 && n <= ns && prefix[n] + cost < best) {
-        best = prefix[n] + cost;
-        single_count = n;
-        pair_count = full;
-        partial = half;
-      }
-    };
-    double sum = 0, discount = 0;
-    int inside = -1;
-    for (int p = 0; p <= np && 2 * p <= need; ++p) {
-      int n = need - 2 * p;
-      consider(n, p, -1, sum);
-      if (n == 0 || p == np)
-        break;
-      const int outside = cheapest[p];
-      consider(n - 1, p, outside, sum + pairs[outside].first);
-      sum += pairs[p].both;
-      // If the partial pair is inside the cheapest p, take p+1 full
-      // pairs and return the second removal of the best one inside.
-      const double delta = pairs[p].first - pairs[p].both;
-      if (inside < 0 || delta < discount) {
-        discount = delta;
-        inside = p;
-      }
-      consider(n - 1, p + 1, inside, sum + discount);
-    }
-    if (single_count < 0)
+    if (need < 0 || need > int(offers.size()))
       throw std::logic_error("infeasible packet menu");
-    for (int i = 0; i < single_count; ++i)
-      ++plans[singles[i].head].drops;
-    for (int i = 0; i < pair_count; ++i)
-      plans[pairs[i].head].drops += 2;
-    if (partial >= 0)
-      plans[pairs[partial].head].drops += partial < pair_count ? -1 : 1;
+    if (!need)
+      return;
+    auto begin = offers.begin(), end = offers.end(), cut = begin + need;
+    if (cut != end)
+      std::nth_element(begin, cut, end);
+    for (auto it = begin; it != cut; ++it)
+      ++plans[it->head].drops;
+    // A split occurs exactly when the first unselected price in
+    // sorted order is the second copy of a pair.
+    if (cut == end || cut->order != 3)
+      return;
+
+    // A split pair pays its true first price. Start without the
+    // split offer. Add one outside increment,
+    // or take the whole boundary pair and undo one inside increment.
+    const int split = cut->head;
+    --plans[split].drops;
+    const Offer *up = nullptr, *down = nullptr;
+    int outside = split, inside = -1;
+    auto first = [&](int i) { return menus[i].cost[1]; };
+    auto both = [&](int i) { return menus[i].cost[2]; };
+    auto undo = [&](int i) { return first(i) - both(i); };
+    auto prefer = [&](double a, int i, double b, int j) {
+      return std::tuple(a, both(i), i) < std::tuple(b, both(j), j);
+    };
+    for (auto it = cut; it != end; ++it) {
+      const int i = it->head;
+      if (it->order < 2) {
+        if (!up || *it < *up)
+          up = &*it;
+      } else if (it->order == 2 &&
+                 prefer(first(i), i, first(outside), outside)) {
+        outside = i;
+      }
+    }
+    for (auto it = begin; it != cut; ++it) {
+      const int i = it->head;
+      if (it->order < 2) {
+        if (!down || *down < *it)
+          down = &*it;
+      } else if (it->order == 3 &&
+                 (inside < 0 || prefer(undo(i), i, undo(inside), inside))) {
+        inside = i;
+      }
+    }
+    // Break equal costs in favor of fewer cuts from discounted pairs.
+    int head = outside;
+    double best = first(outside) + first(outside);
+    if (up && up->price <= best) {
+      best = up->price;
+      head = up->head;
+    }
+    int give = -1;
+    if (inside >= 0) {
+      double delta = both(split) + undo(inside);
+      if (delta + delta < best) {
+        best = delta + delta;
+        give = inside;
+      }
+    }
+    if (down && both(split) + both(split) - down->price < best)
+      give = down->head;
+    if (give < 0)
+      ++plans[head].drops;
+    else {
+      plans[split].drops += 2;
+      --plans[give].drops;
+    }
   }
 };
 } // namespace wigra
