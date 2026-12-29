@@ -522,6 +522,44 @@ pair encloses the error of the online plan. The search uses no suffix.
 Its cost is separate from inference. The intervals concern transformed
 coefficients and do not bound recall or logits.
 
+### Balance rank and token precision
+
+The [balanced encoder](wigra_trellis/balance.py) scales tokens before
+trellis coding. This lets a direction spend more precision on some
+positions without assigning a separate width to every coefficient.
+The scale array takes space away from the code itself. The allocator
+updates both the scales and the active rank under the reduced cap.
+
+After fitting `transform.pt` and `response.pt`, estimate the [directional
+KL metric](THEORY.md#calibrating-a-directional-kl-forecast) on the
+training split. The fit differentiates through continuations with all
+model weights frozen. It needs no labeled answers.
+
+```sh
+python -m bench.curvature "$DATA" "$DATA/curvature.pt"
+```
+
+Continue the trellis example above to compare two encoders with the
+same calibration, byte budget and product limit.
+
+```python
+from wigra_trellis.balance import balance
+
+fit = torch.load(root / "curvature.pt", weights_only=True)
+plain = project(dense.global_kv.pairs, queries, fit, **limits)
+balanced = balance(dense.global_kv.pairs, queries, fit, **limits)
+for cache in (plain, balanced):
+    print(cache.nbytes, cache.ranks(), cache.work.products)
+```
+
+The default `causal` policy uses both direction and position estimates.
+`pooled` preserves the directional prices and averages away differences
+between positions. `prior` removes the probe dependence. `constant` pays
+for the same FP16 scales and sets them to one. The [gain update and
+lower bound](THEORY.md#trading-precision-between-tokens-and-directions)
+refer to the estimated distortion. Accuracy and service latency need
+separate measurements.
+
 ### Looped decoding on a shared prefix
 
 The [depth schedules](wigra/loop.py) follow the prelude, repeated core

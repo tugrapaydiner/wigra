@@ -2322,6 +2322,189 @@ surplus reduces the tables. The bound is causal at the block boundary.
 It is conditional on the scale table and does not cover a different
 choice of scales or the cost of forecasting future queries.
 
+### Calibrating a directional KL forecast
+
+The [calibration](bench/curvature.py) runs the frozen text tower on
+12 WikiText-2 training passages. Each has a 1,024-token prefix and
+a 64-token continuation. The fit uses predictions alone. It requires
+neither a target token nor a gradient at deployment.
+
+Let $z$ be a vector of logits, $p=\operatorname{softmax}(z)$, and
+$J_i$ its Jacobian with respect to the feature vector at prefix
+position $i$ in a given source. At the unperturbed logits, the KL
+divergence from that prediction to the perturbed prediction has zero
+gradient and Hessian
+
+$$
+H=\operatorname{diag}(p)-pp^\top .
+$$
+
+For a direction $v$ in that source and independent, zero-mean noise
+of variance $\sigma^2$ along $v$ at every non-sink position, the
+expected second-order loss is
+
+$$
+\frac{\sigma^2}{2}v^\top Fv,\qquad
+F=\sum_i J_i^\top H J_i .
+$$
+
+Sum this expression over predicted positions. For simultaneous
+correlated noise, cross terms need not vanish. When multiple heads or
+layers consume the same source, their Jacobian contributions add
+before the quadratic form. Differentiating through the full suffix
+retains those terms.
+
+**Matrix estimate.** Draw independent standard normal vectors $\xi$
+at each predicted position. Let $u=\operatorname{diag}(\sqrt p)\xi$
+and $a=u-p(\mathbf{1}^\top u)$. Then
+$\mathbb E[aa^\top]=H$. The gradient of the sum of the logits dotted
+with the fixed vectors $a$ gives one vector $g_i$ for each cached
+prefix position. Thus $\sum_i g_i g_i^\top$ is an unbiased estimator
+of the summed $F$ in exact arithmetic. Average four draws per
+continuation and add across passages, excluding the four exact sink
+positions. This estimates a local derivative of a frozen network
+using the checkpoint's arithmetic. Quantization can be large, biased
+and correlated across positions.
+
+**Prices.** Write $N(M)$ for normalization by the mean diagonal.
+For a key field let $P$ be the sum of query outer products in the
+last 64 positions, including every consumer. For values use the
+[output projection metric](bench/transform.py). Let $\rho$ be the
+[calibrated response](bench/response.py) for the field. For synthesis
+row $v_j^\top$ use the price
+
+$$
+b_j=\sqrt{\rho\,\operatorname{tr}(\widehat F)/d}\,
+v_j^\top\left[0.65(0.9N(P)+0.1I)+0.35N(\widehat F)\right]v_j.
+$$
+
+The interpolation weights are design choices. They shrink a noisy
+directional estimate toward the original calibration. The code
+floors the two projected terms at $10^{-9}$ before combining them.
+The prior also supplies a scale $R_j$ for comparing live prefix
+probes with their training magnitude. For keys multiply the field's
+original impact by $\max(0.01,v_j^\top N(P)v_j)$. For values use the
+original impact. A fixed precision profile uses the training energy
+in each analysis direction. A prefix-dependent profile can replace
+that energy with the magnitude of the actual write.
+
+### Trading precision between tokens and directions
+
+The [balanced encoder](wigra_trellis/balance.py) reserves one FP16
+gain $g_t$ per source, field and token. A field is either a key or a
+value matrix. Multiply the coefficient at position $t$ by $g_t$ before
+rotating and encoding its row. Divide by the stored gain after inverse
+rotation. The two operations cancel before quantization. The same
+change of coordinates works for a direct attention read by scaling
+each key score before adding the centering term, or dividing the
+attention probabilities by the gains before contracting with values.
+
+**Information at commitment.** Let $j$ index the synthesis rows
+$v_j^\top$ and $t$ a prefix position outside the exact sink set.
+For a causal prefix query $q$ write $p_t$ for its attention on $t$,
+$V_t$ for the corresponding value and $y$ for its weighted mean.
+For a unit perturbation along $v_j$, the squared norms of the
+attention derivatives with respect to the key and value are
+
+$$
+p_t^2 (q^\top v_j)^2\lVert V_t-y\rVert^2,\qquad
+p_t^2\lVert v_j\rVert^2 .
+$$
+
+For the key field sum the first expression over all consumers and the
+last $u$ prefix queries per consumer. For the value field sum $p_t^2$
+alone, since the training price already incorporates a directional
+output metric. Call the resulting map $L_{jt}$. With training price
+$b_j$, reference $R_j$, mixture $m$ and $l$ non-sink positions, set
+
+$$
+W_{jt}=b_j\left(\frac{1-m}{l}+m\frac{64}{u}\frac{L_{jt}}{R_j}\right).
+$$
+
+Set both coefficient and weight to zero at sinks. Summing a row of
+$W$ gives the unbalanced causal price before rounding. The pooled
+control replaces the entries on non-sink positions by their mean.
+It keeps the directional price while removing information about
+which tokens a past query used. The prior control sets $m=0$.
+
+**Surrogate.** Let $A_{jt}$ be the squared unscaled coefficient and
+$D_b$ the remaining distortion after $b$ bit planes, starting from
+$D_0=1$ and subtracting the calibrated marginal gains. Consider the
+following objective, summed across all fields, with $s_t=g_t^2$ and
+$1/16\le s_t\le16$.
+
+$$
+F(s,\ell)=\sum_j D_{\ell_j}
+ \left(\sum_t A_{jt}s_t\right)
+ \left(\sum_t W_{jt}/s_t\right).
+$$
+
+Under a white error model in rotated coordinates, a row's expected
+squared noise is proportional to its scaled energy. Unscaling gives
+the second factor. The model ignores correlations and uses the same
+proxy at zero bits, where an omitted row in fact has a deterministic
+error. It also omits the common factor $1/n$ for a prefix of length
+$n$. For fixed gains, selecting the leading upgrades in each reserved
+field and then the largest remaining upgrades globally minimizes
+$F$ exactly. Rank is the number of rows with positive width.
+
+**Gain update.** For fixed widths, write
+
+$$
+B_{tu}=\sum_j D_{\ell_j}A_{jt} W_{ju}s_t/s_u,\qquad
+a_t=\sum_u B_{tu},\quad b'_t=\sum_u B_{ut}.
+$$
+
+There is no need to construct $B$. Its row and column sums take
+four matrix-vector products per field, including the two already used
+in pricing. Change $s_t$ to $s_t e^{x_t}$. The resulting objective
+is convex in $x$ and satisfies
+
+$$
+\sum_{t,u} B_{tu} e^{x_t-x_u}
+\le\frac12\sum_t (a_t e^{2x_t}+b'_t e^{-2x_t}).
+$$
+
+The inequality follows from the arithmetic and geometric means and
+is tight at zero. Minimizing the separable upper bound multiplies
+$g_t$ by $(b'_t/a_t)^{1/8}$, clipped to the allowed gain interval.
+For numerical stability floor both sums at $10^{-35}$. Round the
+gains to FP16, optimize the widths again, and accept only a strict
+decrease in the recomputed objective. Thus the stored plans have
+nonincreasing surrogate loss, including when the floor is active.
+There is no claim of joint optimality or monotone improvement in
+measured KL.
+
+**Causal lower bound.** By Cauchy-Schwarz, the product of the two
+row sums in $F$ is at least
+$(\sum_t\sqrt{A_{jt}W_{jt}})^2$. Calling the same width allocator on
+these lower prices gives a lower bound on the optimum with any
+feasible gains, including the real-valued optimum. It relaxes the
+requirement that many rows share a gain. The returned feasible plan
+gives an upper bound. Both estimates use the prefix only. They bound
+the stated surrogate in exact arithmetic. The earlier path analysis
+addresses a different question about actual trellis reconstruction
+with fixed scales.
+
+**Cost.** Each field loses $2n$ bytes of available code space, the
+equivalent of 16 bit planes when the payload is divisible. With $d$
+directions, $f$ fields, $Q$ observed queries across all consumers
+and at most $k$ gain steps, add the following product allowance to
+the [trellis charge](wigra_trellis/attention.py).
+
+$$
+Q(nd+8d+8n)+f\left[(18+8k)dn+16n(1+k)+(24+16k)d\right].
+$$
+
+The query term covers forming the position map instead of just its
+row sums. The field term covers scaling, position prices, four
+matrix-vector products per alternating step, recomputed costs and
+six marginal gains per row. Each width allocation uses stable sorting
+of $6fd$ upgrades. For the fixed iteration cap $k\le4$ the extra
+work is $O(Qnd+kfdn+(k+1)fd\log(fd))$ and the extra temporary matrices
+are $O(fdn)$. Reconstruction adds $fdn$ divisions. Expensive path
+search runs once, after the last accepted plan.
+
 ### Repricing individual token errors
 
 Allocating bits by direction treats the coefficient error as white over
