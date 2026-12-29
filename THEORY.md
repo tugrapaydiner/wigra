@@ -794,6 +794,137 @@ products or divisions per token. The operator deducts them before sizing
 the rank pool. It stores $4Hd_k$ additional bytes of shared FP32 scales
 and uses four one-token work arrays, with no additional recurrent state.
 
+### Removing an unobservable value direction
+
+In RWKV-7 each head's recurrent read passes through GroupNorm
+before the separate value bonus enters. Let $e$ be the value width,
+$P=I-\mathbf 1\mathbf 1^\top/e$ and
+$f(y)=Py/\sqrt{\epsilon+\|Py\|^2/e}$ with $\epsilon>0$.
+The affine gains and biases follow $f$. The equality
+$f(y+c\mathbf 1)=f(y)$ holds even with nonuniform gains.
+Keep the original value for the bonus and all other branches.
+
+Let $G$ be a positive diagonal value scaling and $b=G\mathbf 1$.
+A Householder reflection with unit normal proportional to
+$b+\|b\|e_e$ sends $b$ to the negative last axis. Delete the last
+row of the reflection to obtain $R$, and set $A=RG$, $B=G^{-1}R^\top$.
+Then $AB=I_{e-1}$ and
+
+$$
+BA=I-\mathbf 1\,\frac{\mathbf 1^\top G^2}{\mathbf 1^\top G^2\mathbf 1},
+\qquad PBA=P.
+$$
+
+With the key scaling $D$ above, store $X_t=DS_t A^\top$. Write $Av_t$
+in the transformed recurrence and apply $B$ to the reduced read
+$X_t^\top D^{-1}q$. In exact arithmetic this gives the same normalized
+output at every step without truncation. The omitted component cannot
+reappear through a later transition because the transition acts on
+the key axis. This argument requires no estimate of future queries.
+A consumer of the raw, uncentered read could detect the change.
+
+**A conditional rank bound.** Fix a prefix and a conditional second
+moment $C$ of a probe $q$ applied to the current state. For a candidate
+$Z$ in the reduced coordinates define
+
+$$
+L(Z)=\mathbb E\left[\|f(S^\top q)-f(BZ^\top D^{-1}q)\|^2\mid
+\text{prefix}\right],
+\qquad
+T(Z)=\|C^{1/2}D^{-1}(X-Z)\|_F^2.
+$$
+
+Let $g_-,g_+$ be the smallest and largest diagonal entries of $G$.
+For any $w$, $\|Aw\|=\min_c\|G(w-c\mathbf 1)\|$ lies between
+$g_-\|Pw\|$ and $g_+\|Pw\|$. The derivative of $f$ on centered inputs
+has transverse eigenvalue $(\epsilon+\|Py\|^2/e)^{-1/2}$ and radial
+eigenvalue $\epsilon(\epsilon+\|Py\|^2/e)^{-3/2}$. If the two centered
+reads have norms at most $M$ almost surely, the same holds along their
+line segment. Integrate the derivative along that segment. Taking an
+inner product with the displacement gives the lower bound. The
+operator norm gives the upper bound, which needs no radius restriction.
+
+$$
+\frac{\epsilon^2}{g_+^2(\epsilon+M^2/e)^3}\,T(Z)
+\ \le\ L(Z)\ \le\ \frac{1}{g_-^2\epsilon}\,T(Z).
+$$
+
+For rank at most $r$, $T(Z)$ is bounded below by the sum of squared
+singular values of $C^{1/2}D^{-1}X$ past $r$. Projecting $X$ onto
+the leading right singular vectors attains that tail in real arithmetic.
+For several heads under a common rank cap, multiply each spectrum by
+its lower factor and apply the pooled oracle to bound the sum of the
+normalized losses. The radius must hold for every eligible candidate
+for this last lower bound. The bound can be loose, especially near
+saturation. It concerns the read before affine gain, gating and output
+projection, with no guarantee on vocabulary loss.
+
+**Calibration.** The [centered fit](bench/center.py) takes the fourth
+root of each channel's average squared gate times squared GroupNorm
+gain times squared output column norm. It uses the same normalization
+and floors as the key fit and clips to $[1/8,8]$. It diagonalizes the
+uncentered second moment of $Av_t$ and by default keeps 16 principal directions
+in the compact core. For key equilibration it uses $w_i=\sqrt{C_{ii}}$.
+The rank metric still uses the full diagonal $D^{-1} C D^{-1}$.
+The diagonal value scaling is a calibration heuristic.
+
+Each read and write pair adds $6e+2$ products or divisions per head
+for the two value maps. The additional static arrays store $G$ and
+the reflector normal in $8e$ bytes per head. A residual slot now uses
+$64+47+8=119$ bytes at INT8. With 32 heads, the two state budgets
+for 325 slots and 326 slots are 73,619 and 73,738 bytes respectively.
+The 73,728-byte cap admits 325 slots. The operator counts persistent
+state, shared parameters and temporary numerical storage separately.
+
+**Pricing transfers near a fitted quota.** For each head $h$ and
+residual rank $j$, measure $R_h(j)$, the normalized read error
+weighted by squared gate, GroupNorm gain and output column norm.
+Also measure $P_h(j)$, the mean predicted loss of discarded
+directions, omitting the first 48 updates of each trajectory from
+this second statistic. Both measurements hold rank fixed. Interpolate
+linearly between measured ranks. The fitted integers $q_h$ minimize
+$\sum_h R_h(q_h)$ by the same multiple-choice dynamic program used
+for the other fixed controls.
+
+A unit of discarded energy need not have the same effect on two
+different heads. Estimate an effect near the fitted quota by
+
+$$
+a_h=[R_h(q_h-3)-R_h(q_h+3)]_++0.01R_h(q_h),
+\qquad p_h=P_h(q_h),
+$$
+
+with arguments clipped to the profiling range. Let $N(x)_h$ be the
+exponential of the deviation of $\log\max(x_h,10^{-35})$ from its
+layer median, clipping the deviation to $[-4.5,4.5]$. At incoming
+residual rank $r_h$, multiply both predicted removal costs by
+
+$$
+\sqrt{N(a)_h/N(p)_h}
+\left(\frac{q_h+0.5}{r_h+0.5}\right)^3.
+$$
+
+The ratio estimates how changes in rank affect observed read loss
+relative to the scale of the head's predicted removal costs. The
+square root shrinks the correction toward one. The cubic factor
+encourages a return to the fitted allocation. These are heuristics.
+The multiplier is positive and shared by both removals, so their
+marginal order and the local allocation argument are preserved.
+At fixed pivot count the update takes linear work in the resident
+factors, plus the compact frame change and expected linear selection
+over at most two offers per head.
+
+The calibration grid uses independent states for each tested rank.
+Those fits can use larger temporary pools. Deployment enforces the
+joint storage and arithmetic caps even for the fixed controls.
+
+| Protected directions | Maximum pivots | Residual slots | Floor per head | Bytes per layer | Product bound per layer and token |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 12 | 386 | 6 | 73,718 | 2,065,728 |
+| 16 | 12 | 325 | 5 | 73,619 | 1,970,656 |
+| 20 | 14 | 261 | 4 | 73,663 | 2,026,672 |
+| 24 | 16 | 192 | 3 | 73,664 | 2,025,152 |
+
 ## Conditional sensitivity in RWKV-7
 
 Let $y$ be the untruncated read of a head, $g$ its output gate, $u$ its

@@ -348,6 +348,57 @@ def equilibrated(i):
     )
 ```
 
+### Centered recurrent states
+
+RWKV-7 normalizes each head after reading its state. A change that adds
+the same number to every channel disappears at this step. The
+[centered memory](wigra_affine.py) removes that direction before packing,
+leaving 63 value coordinates per head. The value bonus still uses the
+original input. The [derivation and cost table](THEORY.md#removing-an-unobservable-value-direction)
+give the exact equivalence before rounding, a conditional spectral
+bound and the limits of this argument for other read rules.
+
+After fitting `calibration.npz` and `energy.npz`, run
+
+```sh
+python -m bench.center "$DATA" "$DATA/center.npz" --core 16
+```
+
+The [fit](bench/center.py) uses WikiText-2 training articles only.
+It estimates the read cost of changing each head's rank and fits a
+fixed quota under the same cap. Use a separate output file for each
+choice of `--core` (12, 16, 20 or 24). For example, compare two reads
+from empty state with the 16-direction fit.
+
+```python
+import os
+from pathlib import Path
+
+import numpy as np
+from bench.assets import RWKV
+from bench.center import factory
+from wigra.rwkv import RWKV7
+
+data = Path(os.environ["DATA"])
+with np.load(data / "center.npz") as source:
+    stats = dict(source)
+
+model = RWKV7(data / RWKV, factory(stats))
+ids = [0] + model.tokenizer.encode("The map of the old harbor")
+read = model.hidden(ids)
+print(model.memory[0].state_bytes, model.memory[0].products)
+model.set_memory(factory(stats, policy="fixed"))
+control = model.hidden(ids)
+```
+
+The default `calibrated` policy updates the rank allocation after
+each write, using the fit to rescale predicted costs. `raw` keeps
+the quota prior and removes the rescaling. `isotropic` keeps both
+but substitutes a uniform read metric in the original key coordinates.
+`fixed` holds the fitted quota limits constant and `equal` divides
+the same pool as evenly as possible. These variants are separate
+from the primary comparisons above.
+
 ## NVIDIA Nemotron 3.5 Bolt E2B
 
 The [Bolt adapter](wigra/bolt.py) runs the BF16 text tower with the stock

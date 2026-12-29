@@ -1,6 +1,7 @@
 """State equilibration for WIGRA's diagonal-plus-rank-one transitions."""
 
 import numpy as np
+from _wigra_affine import run as _centered
 
 from wigra import row_bytes, subspace
 from wigra.budget import capacity, core_products, plane_products
@@ -56,6 +57,27 @@ def key_scale(energy, sensitivity=None):
     if not np.isfinite(gain).all():
         raise FloatingPointError("nonfinite equilibration")
     return np.clip(gain, 1 / 16, 16).astype(np.float32)
+
+
+def _check_inputs(args, shape, width):
+    q, k, v, decay, left, right = args
+    if any(
+        not isinstance(x, np.ndarray)
+        or x.dtype != np.float32
+        or not x.flags.c_contiguous
+        or x.ndim != 3
+        for x in args
+    ):
+        raise ValueError("expected contiguous float32 arrays of rank three")
+    t = len(q)
+    h, d = shape
+    if any(x.shape != (t, h, d) for x in (q, k, decay, left, right)) or v.shape != (
+        t,
+        h,
+        width,
+    ):
+        raise ValueError("incompatible affine inputs")
+    return t, h
 
 
 class EquilibratedMemory:
@@ -159,22 +181,7 @@ class EquilibratedMemory:
         workspace and retained state are independent of sequence length.
         """
         args = q, k, v, decay, left, right
-        if any(
-            not isinstance(x, np.ndarray)
-            or x.dtype != np.float32
-            or not x.flags.c_contiguous
-            or x.ndim != 3
-            for x in args
-        ):
-            raise ValueError("expected contiguous float32 arrays of rank three")
-        t = len(q)
-        h, d = self._scale.shape
-        if any(x.shape != (t, h, d) for x in (q, k, decay, left, right)) or v.shape != (
-            t,
-            h,
-            self._width,
-        ):
-            raise ValueError("incompatible affine inputs")
+        t, h = _check_inputs(args, self._scale.shape, self._width)
         out = np.empty(v.shape, np.float32)
         if trace:
             ranks = np.empty((t, h), np.int32)
@@ -194,3 +201,105 @@ class EquilibratedMemory:
                 out[i] = y[0]
             del y
         return (out, ranks, loss) if trace else out
+
+
+def value_scale(response):
+    """Fit a value scale from nonnegative channel sensitivities, per head."""
+    w = np.asarray(response, dtype=np.float64)
+    if w.ndim < 2 or not w.size or np.any(w < 0) or not np.isfinite(w).all():
+        raise ValueError("expected nonnegative finite value sensitivities")
+    normalized = w / np.maximum(w.mean(axis=-1, keepdims=True), 1e-20)
+    gain = np.maximum(normalized, 1e-6) ** 0.25
+    gain /= np.sqrt(np.mean(gain**2, axis=-1, keepdims=True))
+    if not np.isfinite(gain).all():
+        raise FloatingPointError("nonfinite value scale")
+    return np.clip(gain, 1 / 8, 8).astype(np.float32)
+
+
+def _reflector(scale):
+    u = np.array(scale, dtype=np.float64, copy=True)
+    if u.ndim < 2 or not u.size or u.shape[-1] < 3:
+        raise ValueError("expected at least three channels per head")
+    if not np.all((u >= 1 / 8) & (u <= 8)):
+        raise ValueError("expected value scales in [1/8, 8]")
+    u[..., -1] += np.linalg.norm(u, axis=-1)
+    u /= np.linalg.norm(u, axis=-1, keepdims=True)
+    return u
+
+
+def centered_basis(moment, scale):
+    """Principal axes after discarding the direction removed by GroupNorm.
+
+    Supply a sum of uncentered outer products of value writes per head.
+    The input and output frames differ in dimension by one.
+    """
+    u = _reflector(scale)
+    e = u.shape[-1]
+    m = np.asarray(moment, dtype=np.float64)
+    if m.shape != (*u.shape, e) or not np.isfinite(m).all():
+        raise ValueError("expected a finite square moment per head")
+    if not np.allclose(m, m.swapaxes(-1, -2), atol=1e-10, rtol=1e-8):
+        raise ValueError("expected symmetric moments")
+    projection = np.eye(e)[:-1] - 2 * u[..., :-1, None] * u[..., None, :]
+    projection *= np.asarray(scale, dtype=np.float64)[..., None, :]
+    z = projection @ m @ projection.swapaxes(-1, -2)
+    axes = np.linalg.eigh(z)[1].swapaxes(-1, -2)
+    return np.ascontiguousarray(axes[..., ::-1, :], np.float32)
+
+
+class CenteredMemory:
+    """Equilibrated memory for reads followed by per-head mean subtraction.
+
+    Raw reads are equivalent modulo a constant per head before compression.
+    The direct value branch of a recurrent layer must keep its original input.
+    """
+
+    def __init__(
+        self, basis, core, scale, metric, value_gain, *, budget, max_products, **policy
+    ):
+        gain = np.array(value_gain, dtype=np.float32, order="C", copy=True)
+        if gain.ndim != 2:
+            raise ValueError("expected [heads, value_dim] value scales")
+        h, e = gain.shape
+        if np.shape(basis) != (h, e - 1, e - 1):
+            raise ValueError("expected a reduced basis per head")
+        self._u = _reflector(gain).astype(np.float32)
+        self._gain = gain
+        # Two diagonal maps, two dot products including a factor of two,
+        # and two scaled vector additions.
+        overhead = h * (6 * e + 2)
+        cell = EquilibratedMemory(
+            basis,
+            core,
+            scale,
+            metric,
+            budget=budget,
+            max_products=max_products - overhead,
+            **policy,
+        )
+        self.residual_columns = cell.residual_columns
+        self.products = cell.products + overhead
+
+        self._memory = cell._memory
+        self._scale = cell._scale
+        self.state_bytes = cell.state_bytes
+        self.config_bytes = cell.config_bytes + self._u.nbytes + self._gain.nbytes
+        # Four transformed key vectors, two reduced value vectors per head
+        # and one scratch row for the reflection. The final output doubles
+        # as temporary storage for the full value vector.
+        work = 4 * self._scale.size + 2 * h * (e - 1) + e
+        self.workspace_bytes = self._memory.workspace_bytes + work * 4
+
+    def share_workspace(self, other):
+        if type(self) is not type(other) or self._gain.shape != other._gain.shape:
+            return False
+        return self._memory.share_workspace(other._memory)
+
+    def reset(self):
+        self._memory.reset()
+
+    def affine(self, q, k, v, decay, left, right, trace=False):
+        """Run contiguous FP32 inputs, returning full-width reads for GroupNorm."""
+        args = q, k, v, decay, left, right
+        _check_inputs(args, self._scale.shape, self._gain.shape[1])
+        return _centered(self._memory, self._scale, self._gain, self._u, *args, trace)

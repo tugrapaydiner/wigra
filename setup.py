@@ -16,6 +16,22 @@ link = [f"-l:{lib}"] if platform.startswith("linux") and lib else ["-llapack"]
 setup(
     ext_modules=[
         Pybind11Extension(
+            "_wigra_affine",
+            ["wigra_affine.cpp"],
+            include_dirs=["cpp"],
+            depends=[
+                "cpp/codec.h",
+                "cpp/rank.h",
+                "cpp/packet.h",
+                "cpp/matching.h",
+                "cpp/dense.h",
+                "cpp/subspace.h",
+            ],
+            cxx_std=20,
+            extra_compile_args=args,
+            extra_link_args=link,
+        ),
+        Pybind11Extension(
             "wigra_trellis._wigra_trellis",
             ["wigra_trellis/trellis.cpp"],
             cxx_std=20,
