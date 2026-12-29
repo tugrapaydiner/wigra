@@ -1,19 +1,12 @@
 #pragma once
-#include <memory>
-
 #include "codec.h"
-#include "matching.h"
-#include "packet.h"
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <string>
 #include <tuple>
+#include <utility>
 
-extern "C" void ssyev_(const char *, const char *, const int *, float *,
-                       const int *, float *, float *, const int *, int *);
-
-extern "C" void sposv_(const char *, const int *, const int *, float *,
-                       const int *, float *, const int *, int *);
 namespace wigra {
 
 struct Offer {
@@ -27,10 +20,6 @@ struct Offer {
   }
 };
 
-struct Uniform {
-  float operator()(int) const { return 1.f; }
-};
-
 struct Plan {
   int n = 0, drops = 0, rotate = -1, discard = -1;
   float c = 1, s = 0, first = 0, second = 0;
@@ -39,11 +28,10 @@ struct Plan {
 // One batch element, attention layer and recurrent pool. State is packed
 // contiguously by head. Candidate factors live only in the token workspace.
 class RankMemory {
-  friend class SubspaceMemory;
   int h, d, e, capacity, lower, upper;
   Codec key, value;
   int stride, pivots;
-  bool fixed, spectral, rebase, rotate, novelty;
+  bool fixed;
   float relative, anchor, friction;
   std::vector<uint8_t> storage;
   std::vector<int> counts;
@@ -53,11 +41,9 @@ class RankMemory {
   struct Workspace {
     std::vector<uint8_t> staged, touched;
     std::vector<int> changed;
-    std::vector<float> factors, energy, residual, gram, eigen, work;
+    std::vector<float> factors, energy, residual;
     std::vector<Offer> offers;
     std::vector<Plan> plans;
-    std::unique_ptr<PacketPrices> packets;
-    std::unique_ptr<Matching> matching;
   };
   std::shared_ptr<Workspace> ws = std::make_shared<Workspace>();
 
@@ -80,53 +66,6 @@ class RankMemory {
     return total;
   }
 
-  // Compute the excluded direction of a fixed-rank update. The
-  // Householder transform moves it to the final column.
-  void truncate_subspace(int head, int start, int n) {
-    for (int j = 0; j < n; ++j)
-      for (int i = 0; i <= j; ++i)
-        ws->gram[i + j * n] = weighted(head, x(start + i), x(start + j));
-    int info = 0, length = static_cast<int>(ws->work.size());
-    if (rebase) {
-      // Single-write FastRebase (arXiv:2612.28739, eqs. 27-28).
-      // The orthogonal complement of the graph [I; S] is [-S^T; 1].
-      // Reflecting about it spans the same subspace as a QR of the graph.
-      int r = n - 1, one = 1;
-      if (!r)
-        return;
-      float sum = 0;
-      for (int j = 0; j < r; ++j)
-        sum += ws->gram[j * (n + 1)];
-      float ridge = 1.e-4f * std::max(1.f, sum / r);
-      for (int j = 0; j < r; ++j)
-        ws->gram[j * (n + 1)] += ridge;
-      auto cross = ws->gram.data() + r * n;
-      sposv_("U", &r, &one, ws->gram.data(), &n, cross, &n, &info);
-      if (info != 0)
-        throw std::runtime_error("regularized subspace solve failed");
-      float inv = 1 / std::sqrt(1 + dot(cross, cross, r));
-      for (int j = 0; j < r; ++j)
-        ws->gram[j] = -inv * cross[j];
-      ws->gram[r] = inv;
-    } else {
-      ssyev_("V", "U", &n, ws->gram.data(), &n, ws->eigen.data(),
-             ws->work.data(), &length, &info);
-      if (info != 0)
-        throw std::runtime_error("LAPACK eigensolve failed");
-    }
-    ws->gram[n - 1] += std::copysign(1.f, ws->gram[n - 1]);
-    const float scale = -2.f / dot(ws->gram.data(), ws->gram.data(), n);
-    for (int side = 0; side < 2; ++side) {
-      std::fill(ws->residual.begin(), ws->residual.end(), 0);
-      for (int i = 0; i < n; ++i)
-        add(ws->residual.data(), x(start + i) + side * d, ws->gram[i],
-            side ? e : d);
-      for (int i = 0; i < n; ++i)
-        add(x(start + i) + side * d, ws->residual.data(), scale * ws->gram[i],
-            side ? e : d);
-    }
-  }
-
   float pivot(Plan &p, int head, int r) {
     // Solve each symmetric 2x2 problem. Compute the small
     // eigenvalue as det/lambda_max to avoid cancellation.
@@ -134,7 +73,7 @@ class RankMemory {
     double cosine = 1, sine = 0;
     for (int j = 0; j < r; ++j) {
       double a = ws->energy[j], b = ws->energy[r];
-      double cross = rotate ? weighted(head, x(j), x(r)) : 0;
+      double cross = weighted(head, x(j), x(r));
       double diff = a - b, gap = std::sqrt(diff * diff + 4 * cross * cross);
       double hi = (a + b + gap) / 2;
       double lo = hi > 0 ? std::max(0., (a * b - cross * cross) / hi) : 0.;
@@ -205,16 +144,8 @@ class RankMemory {
     return ws->energy[r];
   }
 
-  void plan(Plan &p, int head, int r, float write_norm, float forecast) {
-    int n = p.n, base = 0;
-    if (spectral) {
-      if (n > quotas[head]) {
-        truncate_subspace(head, base, n);
-        p.first = weighted(head, x(n - 1), x(n - 1));
-        p.drops = 1;
-      }
-      return;
-    }
+  void plan(Plan &p, int head, int r) {
+    int n = p.n;
     // Protect every established floor slot. If too many cold heads
     // activate at once, defer only the admissions that cannot fit.
     const int minimum = std::min(lower, r);
@@ -222,7 +153,7 @@ class RankMemory {
       return;
     float total = 0;
     for (int i = 0; i < n; ++i) {
-      auto a = x(base + i);
+      auto a = x(i);
       ws->energy[i] = weighted(head, a, a);
       total += ws->energy[i];
     }
@@ -230,31 +161,15 @@ class RankMemory {
       throw std::overflow_error("nonfinite update");
     int m = 0;
     float costs[2] = {};
-    if (ws->matching) {
-      m = !fixed && n > r && n > minimum + 1 ? 2 : 1;
-      auto inner = [&](int i, int j) { return weighted(head, x(i), x(j)); };
-      auto encode = [&](int row, int i, int j, float c, float s) {
-        auto factor = ws->work.data();
-        for (int k = 0; k < d + e; ++k)
-          factor[k] = c * x(i)[k] + s * x(j)[k];
-        normalize(factor);
-        auto data = ws->staged.data() + (head + row * h) * stride;
-        key.pack(data, factor);
-        value.pack(data + key.stride, factor + d, true);
-      };
-      ws->matching->plan(head, n, n > r, m == 2, ws->energy.data(), costs,
-                         inner, encode);
-    } else {
-      if (n > r && r) {
-        costs[m++] = pivots > 1 ? refine(head, r) : pivot(p, head, r);
-        --n;
-      }
-      if (n > minimum) {
-        p.discard = static_cast<int>(
-            std::min_element(ws->energy.begin(), ws->energy.begin() + n) -
-            ws->energy.begin());
-        costs[m++] = ws->energy[p.discard];
-      }
+    if (n > r && r) {
+      costs[m++] = pivots > 1 ? refine(head, r) : pivot(p, head, r);
+      --n;
+    }
+    if (n > minimum) {
+      p.discard = static_cast<int>(
+          std::min_element(ws->energy.begin(), ws->energy.begin() + n) -
+          ws->energy.begin());
+      costs[m++] = ws->energy[p.discard];
     }
     p.first = costs[0];
     p.second = costs[1];
@@ -262,7 +177,7 @@ class RankMemory {
       p.drops = p.n - quotas[head];
       return;
     }
-    float scale = priority[head] * forecast;
+    float scale = priority[head];
     if (relative != 0) {
       float denom = std::max(total, 1.e-20f);
       scale /= relative == 1 ? denom : std::pow(denom, relative);
@@ -276,72 +191,60 @@ class RankMemory {
     if (!std::isfinite(scale))
       throw std::overflow_error("nonfinite forecast");
     p.drops = std::max(0, p.n - upper);
-    if (ws->packets) {
-      ws->packets->set_scale(head, scale);
-      return;
-    }
-    if (novelty && p.n > r)
-      costs[0] = write_norm;
     costs[1] = std::max(costs[0], costs[1]);
     for (int i = p.drops; i < m; ++i)
       ws->offers.push_back({costs[i] * scale * (p.n - i <= r ? friction : 1.f),
                             head, static_cast<uint8_t>(i), p.n <= lower});
   }
 
-  // Return the number of candidate directions and the energy of the
-  // unconstrained correction. All reads see the write before reduction.
-  std::pair<int, float> expand(int src, int base, int r, const float *q,
-                               const float *k, const float *v, float alpha,
-                               float beta, float *y, const float *decay,
-                               const float *left, const float *right) {
+  // Reads see the current write before rank reduction.
+  int expand(int src, int r, const float *q, const float *k, const float *v,
+             float alpha, float beta, float *y, const float *decay,
+             const float *left, const float *right) {
     float *w = ws->residual.data();
     std::copy_n(v, e, w);
     std::fill_n(y, e, 0.f);
     for (int i = 0; i < r; ++i) {
       const uint8_t *data = slot(src + i);
-      key.unpack(x(base + i), data);
-      value.unpack(u(base + i), data + key.stride);
+      key.unpack(x(i), data);
+      value.unpack(u(i), data + key.stride);
     }
     float kk = dot(k, k, d);
     bool writing = beta > 0 && kk > 0;
     if (writing) {
       for (int i = 0; i < r; ++i) {
-        const float *axis = u(base + i);
+        const float *axis = u(i);
         ws->energy[i] = dot(axis, v, e);
         add(w, axis, -ws->energy[i], e);
       }
       for (int i = 0; i < r; ++i) {
-        const float *axis = u(base + i);
+        const float *axis = u(i);
         float inc = dot(axis, w, e);
         ws->energy[i] += inc;
         add(w, axis, -inc, e);
       }
     }
-    float correction = 0;
     for (int i = 0; i < r; ++i) {
-      auto a = x(base + i);
+      auto a = x(i);
       if (decay) {
         const float projection = dot(a, right, d);
         const float write = writing ? ws->energy[i] : 0;
-        correction += write * write;
         for (int j = 0; j < d; ++j)
           a[j] = decay[j] * a[j] + projection * left[j] + write * k[j];
       } else {
         float delta =
             writing ? beta * (ws->energy[i] - alpha * dot(a, k, d)) : 0;
-        correction += delta * delta;
         for (int j = 0; j < d; ++j)
           a[j] = alpha * a[j] + delta * k[j];
       }
-      add(y, u(base + i), dot(a, q, d), e);
+      add(y, u(i), dot(a, q, d), e);
     }
     if (writing) {
       float rho2 = dot(w, w, e);
       float magnitude = beta * std::sqrt(rho2);
-      correction += magnitude * magnitude;
       add(y, w, beta * dot(k, q, d), e);
       if (r < e && rho2 > 1.e-12f * dot(v, v, e)) {
-        auto a = x(base + r), axis = u(base + r);
+        auto a = x(r), axis = u(r);
         float inv = 1 / std::sqrt(rho2);
         for (int j = 0; j < d; ++j)
           a[j] = magnitude * k[j];
@@ -350,7 +253,7 @@ class RankMemory {
         ++r;
       }
     }
-    return {r, kk * correction};
+    return r;
   }
 
   void pack(uint8_t *dst, int i) {
@@ -358,20 +261,15 @@ class RankMemory {
     value.pack(dst + key.stride, u(i), true);
   }
 
-  // Before allocation every incumbent can receive its updated key factor.
-  // The basic policy leaves value vectors packed and stages the innovation
-  // and one rotated replacement. Multiple rotations and joint cuts stage
-  // their own replacements during planning.
+  // Keep resident values packed. Stage the innovation and rotated
+  // replacements until the allocation is known.
   void stage(const Plan &p, int head, int src) {
     const int r = counts[head];
-    for (int j = 0; j < r; ++j) {
+    for (int j = 0; j < r; ++j)
       key.pack(slot(src + j), x(j));
-      if (spectral && p.drops)
-        value.pack(slot(src + j) + key.stride, u(j), true);
-    }
-    if (p.n == r || (spectral && p.drops))
+    if (p.n == r)
       return;
-    if (!fixed || !p.drops || ws->matching)
+    if (!fixed || !p.drops)
       pack(ws->staged.data() + head * stride, r);
     if (p.rotate < 0)
       return;
@@ -389,10 +287,7 @@ class RankMemory {
     for (int i = 0; i < h; ++i) {
       const Plan &p = ws->plans[i];
       int r = counts[i], size = std::min(r, p.n - p.drops);
-      if (ws->matching && p.drops) {
-        size = ws->matching->apply(i, p.drops, r, slot(src), ws->staged.data(),
-                                   h, stride);
-      } else if (pivots > 1 && p.drops && r && p.n > r) {
+      if (pivots > 1 && p.drops && r && p.n > r) {
         for (int k = 0; k < pivots; ++k) {
           int col = ws->changed[i * pivots + k];
           if (col < 0)
@@ -403,7 +298,7 @@ class RankMemory {
       } else if (p.drops && p.rotate >= 0)
         std::memcpy(slot(src + p.rotate), ws->staged.data() + (i + h) * stride,
                     stride);
-      if (!ws->matching && size < r) {
+      if (size < r) {
         int drop = p.discard;
         if (drop < 0 || drop >= r)
           throw std::logic_error("invalid donation");
@@ -438,33 +333,17 @@ public:
              int steps = 1)
       : h(heads), d(dim), e(vdim), capacity(ranks), lower(floor), upper(cap),
         key(dim, bits), value(vdim, bits), stride(key.stride + value.stride),
-        pivots(steps), fixed(policy == "fixed" || policy == "fixed_matching" ||
-                             policy == "spectral" || policy == "rebase"),
-        spectral(policy == "spectral" || policy == "rebase"),
-        rebase(policy == "rebase"), rotate(policy != "no_rotation"),
-        novelty(policy == "write_energy"), relative(power), anchor(strength),
-        friction(hold), priority(std::move(weights)),
+        pivots(steps), fixed(policy == "fixed"), relative(power),
+        anchor(strength), friction(hold), priority(std::move(weights)),
         metric(std::move(diagonal)), quotas(std::move(limits)) {
     if (h <= 0 || h > 1024 || d <= 0 || d > 4096 || lower < 0 || upper < 1 ||
         upper > std::min(d, e) || lower > upper || ranks < 1 ||
         ranks < lower * h || ranks > upper * h ||
         (static_cast<int64_t>(ranks) + h) * (d + e) > 200000000)
       throw std::invalid_argument("invalid dimensions or rank limits");
-    if (pivots < 1 || pivots > 16 ||
-        (pivots > 1 && policy != "wigra" && policy != "fixed"))
-      throw std::invalid_argument(
-          "multiple pivots require wigra or fixed and at most 16 steps");
-    if (policy == "packet") {
-      if (power != 0 || hold != 1)
-        throw std::invalid_argument(
-            "packet allocation requires absolute loss and unit friction");
-      ws->packets = std::make_unique<PacketPrices>(h, d, e);
-    } else if (policy == "matching" || policy == "fixed_matching" ||
-               policy == "star") {
-      ws->matching = std::make_unique<Matching>(h, std::min(capacity, upper),
-                                                policy != "star");
-      ws->work.resize(d + e);
-    } else if (!fixed && !novelty && rotate && policy != "wigra")
+    if (pivots < 1 || pivots > 16)
+      throw std::invalid_argument("pivots must be in [1,16]");
+    if (!fixed && policy != "wigra")
       throw std::invalid_argument("unknown allocation policy");
     if (!(power >= 0 && power <= 1))
       throw std::invalid_argument("relative must be in [0,1]");
@@ -494,42 +373,23 @@ public:
     storage.resize(size_t(stride) * capacity);
     counts.resize(h);
     ws->factors.resize((d + e) * (std::min(capacity, upper) + 1));
-    ws->staged.resize(size_t(ws->matching ? 4 : 1 + pivots) * h * stride);
+    ws->staged.resize(size_t(1 + pivots) * h * stride);
     if (pivots > 1) {
       ws->changed.resize(h * pivots);
       ws->touched.resize(upper);
     }
     ws->residual.resize(std::max(d, e));
     ws->energy.resize(upper + 1);
-    reserve_offers();
+    ws->offers.reserve(2 * h);
     ws->plans.resize(h);
-    if (spectral) {
-      int n = *std::max_element(quotas.begin(), quotas.end()) + 1;
-      ws->gram.resize(n * n);
-      if (!rebase) {
-        ws->eigen.resize(n);
-        ws->work.resize(34 * n);
-      }
-    }
   }
 
-  void reserve_offers() {
-    if (!ws->packets)
-      ws->offers.reserve(2 * h);
-  }
   bool share_workspace(const RankMemory &other) {
     if (std::tie(h, d, e, stride, capacity, upper) !=
         std::tie(other.h, other.d, other.e, other.stride, other.capacity,
                  other.upper))
       return false;
-    if (pivots != other.pivots ||
-        bool(ws->matching) != bool(other.ws->matching) ||
-        (ws->matching &&
-         ws->matching->residents != other.ws->matching->residents) ||
-        bool(ws->packets) != bool(other.ws->packets) ||
-        ws->gram.size() != other.ws->gram.size() ||
-        ws->work.size() != other.ws->work.size() ||
-        ws->eigen.size() != other.ws->eigen.size())
+    if (pivots != other.pivots)
       return false;
     ws = other.ws;
     return true;
@@ -545,55 +405,34 @@ public:
   size_t workspace_bytes() const {
     return bytes(ws->changed) + bytes(ws->touched) + bytes(ws->staged) +
            bytes(ws->factors) + bytes(ws->energy) + bytes(ws->residual) +
-           bytes(ws->offers) + bytes(ws->plans) + bytes(ws->gram) +
-           bytes(ws->eigen) + bytes(ws->work) +
-           (ws->packets ? ws->packets->bytes_used() : 0) +
-           (ws->matching ? ws->matching->bytes_used() : 0);
+           bytes(ws->offers) + bytes(ws->plans);
   }
 
   void reset() { std::fill(counts.begin(), counts.end(), 0); }
-  template <typename Forecast = Uniform>
   void step(const float *q, const float *k, const float *v, const float *a,
             const float *b, float *y, int *ranks, float *damage,
             const float *decay = nullptr, const float *left = nullptr,
-            const float *right = nullptr,
-            const Forecast &forecast = Uniform{}) {
+            const float *right = nullptr) {
     ws->offers.clear();
     int src = 0, total = 0;
     for (int i = 0; i < h; ++i) {
       auto &p = ws->plans[i];
       p = Plan{};
       int r = counts[i];
-      auto [n, norm] = expand(
-          src, 0, r, q + i * d, k + i * d, v + i * e, a ? a[i] : 1.f,
-          b ? b[i] : 1.f, y + i * e, decay ? decay + i * d : nullptr,
-          left ? left + i * d : nullptr, right ? right + i * d : nullptr);
+      int n = expand(src, r, q + i * d, k + i * d, v + i * e, a ? a[i] : 1.f,
+                     b ? b[i] : 1.f, y + i * e, decay ? decay + i * d : nullptr,
+                     left ? left + i * d : nullptr,
+                     right ? right + i * d : nullptr);
       p.n = n;
       if (pivots > 1)
         stage(p, i, src);
-      plan(p, i, r, norm, forecast(i));
-      if (ws->packets) {
-        auto &prices = *ws->packets;
-        if (p.rotate >= 0)
-          std::copy_n(x(p.rotate), d + e, prices.save());
+      plan(p, i, r);
+      if (pivots == 1)
         stage(p, i, src);
-        if (p.rotate >= 0)
-          std::copy_n(prices.save(), d + e, x(p.rotate));
-        const uint8_t *offer = ws->staged.data() + i * stride;
-        prices.price(p, i, r, lower, key, value, slot(src), offer,
-                     offer + h * stride, ws->factors.data(),
-                     metric.empty() ? nullptr : metric.data() + i * d,
-                     k + i * d, ws->residual.data(), b ? b[i] : 1.f);
-      } else if (pivots == 1) {
-        stage(p, i, src);
-      }
       src += r;
       total += n - p.drops;
     }
-    if (total > capacity && ws->packets) {
-      ws->packets->solve(ws->plans, total - capacity);
-      total = capacity;
-    } else if (total > capacity) {
+    if (total > capacity) {
       int need = total - capacity;
       if (need > int(ws->offers.size()))
         throw std::logic_error("no feasible allocation");

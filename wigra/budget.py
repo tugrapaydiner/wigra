@@ -17,49 +17,10 @@ def plane_products(heads, key_dim, value_dim, ranks, pivots=1):
     return heads * per_head + ranks * per_rank
 
 
-def core_products(heads, key_dim, value_dim, core, *, compact, conditioned):
-    """Price the fixed coefficients, change of frame and optional regression."""
-    update = core * (10 * key_dim + 8) + 3 * key_dim + 2 * value_dim
-    frame = (4 * value_dim + 2) * core if compact else 2 * value_dim**2
-    forecast = 4 * key_dim + 6 * value_dim + 48 if conditioned else 0
-    return heads * (update + frame + forecast)
-
-
-def packet_products(heads, key_dim, value_dim, ranks):
-    """Packed differences using at most four rank-one perturbations."""
-    return (
-        plane_products(heads, key_dim, value_dim, ranks)
-        + ranks * (5 * key_dim + 4 * value_dim + 8)
-        + heads * (24 * (key_dim + value_dim) + 256)
-    )
-
-
-def matching_products(heads, key_dim, value_dim, ranks):
-    """Charge resident planes and three alternative rotated replacements."""
-    return (
-        plane_products(heads, key_dim, value_dim, ranks)
-        + ranks * (key_dim + 32)
-        + heads * (20 * (key_dim + value_dim) + 256)
-    )
-
-
-def capacity(
-    heads, key_dim, value_dim, maximum, *, packet=False, pivots=1, matching=False
-):
-    """Maximum pool under the product cap alone, excluding any fixed core."""
-
-    if (packet and matching) or ((packet or matching) and pivots != 1):
-        raise ValueError("choose one pricing rule")
-
-    def cost(ranks):
-        if matching:
-            return matching_products(heads, key_dim, value_dim, ranks)
-        if packet:
-            return packet_products(heads, key_dim, value_dim, ranks)
-        return plane_products(heads, key_dim, value_dim, ranks, pivots)
-
-    base = cost(0)
-    step = cost(1) - base
+def capacity(heads, key_dim, value_dim, maximum, *, pivots=1):
+    """Maximum rank pool under the arithmetic budget."""
+    base = plane_products(heads, key_dim, value_dim, 0, pivots)
+    step = plane_products(heads, key_dim, value_dim, 1, pivots) - base
     if maximum < base + step:
         raise ValueError("arithmetic budget cannot hold a nonempty pool")
     return int((maximum - base) // step)

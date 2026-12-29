@@ -1,5 +1,5 @@
 """Write-Interference-Guided Rank Allocation."""
 
-from .memory import associative, matrix, memory, periodic, row_bytes, subspace
+from .memory import memory, row_bytes
 
-__all__ = ["associative", "matrix", "memory", "periodic", "row_bytes", "subspace"]
+__all__ = ["memory", "row_bytes"]

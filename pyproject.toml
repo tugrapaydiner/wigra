@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wigra"
 version = "0.1.0"
-description = "Write-interference-guided recurrent rank allocation"
+description = "Write-Interference-Guided Rank Allocation for recurrent memory"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
 
 [tool.setuptools]
-packages = ["wigra", "wigra_trellis"]
-py-modules = ["wigra_affine", "wigra_pairs"]
+packages = ["wigra"]
