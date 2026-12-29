@@ -195,6 +195,7 @@ def verify_complete(directory, data=None, *, history=False):
         interleave,
         loop_report,
         paired_depth,
+        paired_precision,
         portability,
         projection_report,
         route_report,
@@ -207,6 +208,7 @@ def verify_complete(directory, data=None, *, history=False):
         "depth": (loop_report,),
         "routing": (route_report,),
         "paired": (paired_depth,),
+        "precision": (paired_precision, directory / "paired"),
         "benefit": (benefit_report, directory),
         "interleaving": (interleave, directory),
     }

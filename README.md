@@ -206,7 +206,7 @@ remains open.
 
 ## Verify the results
 
-To recompute the reported statistics from all **84 tables**, use a fresh
+To recompute the reported statistics from all **86 tables**, use a fresh
 checkout and Python 3.12. This check requires no model weights or compiler.
 
 ```sh
@@ -219,8 +219,9 @@ The [checker](bench/archive.py) covers the 68 main tables plus
 [CPU builds](results/portable), [looped depth](results/depth),
 [depth selection](results/routing),
 [order sensitivity](results/interleaving),
-[predicted gains](results/benefit) and
-[paired reads](results/paired). It rejects unlisted data tables and
+[predicted gains](results/benefit), [paired reads](results/paired) and
+[cache implementation sensitivity](results/precision).
+It rejects unlisted data tables and
 inconsistent digests for shared fits. Use `--history` in a full Git clone
 to check the recorded revisions. Omit `--complete` to check only the main
 comparison. [Rerunning inference](#reproduction) requires the original inputs.
@@ -1942,20 +1943,41 @@ in `results/paired` supplies the original combination.
   means, reconstruction arithmetic and readout stay fixed. KIVI-32
   has no such directions and repeats the original run.
 
-Count code substitutions and changed BF16 entries separately for keys
-and values. [One code](THEORY.md#how-far-can-a-single-code-change-travel)
-can affect an entire matrix. In each case compare hit masks, obsolete
-answers and group losses. Rerun the same 12 contrasts and the
-nine-swap calculation for each implementation. These are numerical
-sensitivity checks on the original observations. They share calibration
-and model execution code, provide no additional independent sample and
-do not change the original decisions. The extra work for the reference
-implementations is outside the service budget.
+Both WIGRA policies assigned identical widths to every direction in
+both implementations. Across the two policies, just 3,240 of
+3,099,610,112 indices differed. Changing only these indices changed
+5.63% of the decoded BF16 entries. [One code](THEORY.md#how-far-can-a-single-code-change-travel)
+can affect an entire matrix. Rebuilding the full packet changed 5.69%
+of the entries. All 512 KIVI-32 reconstructions agreed exactly.
+
+| Change from original | Changed hit indicators | Paired guarded hits | Gain over ordinary KIVI-32, points |
+| --- | ---: | ---: | ---: |
+| Hooks only | 0 | 2,288 | −1.22 [−3.77, 1.38] |
+| Indices only | 133 | 2,290 | −1.17 [−3.72, 1.41] |
+| NumPy only | 148 | 2,292 | −1.12 [−3.69, 1.49] |
+| Both | 148 | 2,292 | −1.12 [−3.69, 1.49] |
+
+The first count covers 57,344 answers across all methods and tasks.
+The last two columns use the same 4,096 two-hop questions. Ordinary
+KIVI-32 answered 2,338 correctly throughout. Of the 133 hit indicators
+that flipped under index substitution, only 66 also flipped with the
+full NumPy implementation. Changing the suffix execution alone left
+every hit, stale indicator and group loss unchanged for either cache.
+
+Each [sensitivity check](results/precision/summary.json) repeats the
+12-contrast analysis and nine-swap calculation. All four checks left
+the one-point target unresolved and failed to establish the predicted
+split. Exact bootstrap percentiles left all 48 intervals unchanged.
+The checks share calibration, model execution code and observations
+with the original study. Each interval family covers one implementation.
+The reference runs fall outside the service budget. Repeating interrupted
+batches reproduced 708 rows byte for byte. Each row enters once.
 
 ```sh
 python -m bench.precision_eval "$DATA" "$DATA/precision"
 python -m bench.paired_precision "$DATA/precision" --base results/paired \
   --output "$DATA/precision/summary.json"
+python -m bench.paired_exact results --precision
 ```
 
 ### Run the 68-suite comparison
