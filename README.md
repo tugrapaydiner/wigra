@@ -1082,6 +1082,47 @@ resulting quantities equally over documents within each task.
 These conditional diagnostics yield neither population intervals
 nor bounds on recall.
 
+### Measuring C4 service cost
+
+[Service time](bench/retention_service.py) uses the
+[paired schedule](bench/retention_order.py) above. Run this stage on
+Linux with four CPU threads, after all quality runs finish. Keep the
+machine free of other compute jobs. The driver selects the required
+comparators from the complete native scores. For sharded runs, pass
+all native score paths for that model as separate arguments after the
+timing path. Exclude the companion tables and replica scores.
+
+```sh
+for task in text records; do
+  python -m bench.retention_service "$DATA" rwkv "$task" \
+    "$OUT/rwkv-$task-time.csv" "$OUT/rwkv-text.csv" "$OUT/rwkv-records.csv" \
+    --fit "$DATA/center4.npz"
+  python -m bench.retention_service "$DATA" bolt "$task" \
+    "$OUT/bolt-$task-time.csv" "$OUT/bolt-text.csv" "$OUT/bolt-records.csv"
+done
+```
+
+Each method gets a separate process with its own model instance.
+The driver waits for each request before starting the next. The warm-up
+also checks that compressed Bolt requests release the dense global
+prefix and probe tensors. Only methods that need probes collect them.
+The rotary pair codecs collect normalized keys before rotation.
+Warm-up, process initialization and memory sampling lie outside the clock.
+
+The CSV gives nanoseconds per phase and incremental call. Total service
+time is the sum of these intervals. The median paired ratio uses
+per-document totals. The step percentiles pool 16 calls on each of
+eight requests. A Bolt record step produces eight logits vectors in one
+batch. The common bytes include local context and room for 16 suffix
+steps per branch. For recurrence, common bytes are the token shifts.
+The workspace column counts reusable numerical buffers, zero for
+Bolt's dynamically allocated temporaries. Shared table sizes count
+logical numerical contents. Model weights, unique weight storage,
+live resident bytes and the process high-water mark are separate
+measures. The last includes initialization, allocator retention and
+faulted pages. Adding resident measurements across methods would
+count shared pages repeatedly.
+
 ### Evaluation protocol
 
 [The protocol](bench/protocol.json) specifies the primary comparisons,
