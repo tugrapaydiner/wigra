@@ -1808,6 +1808,129 @@ protected share, first take the best upgrades up to each matrix's floor,
 then pool the remainder. This is exact for the proxy and the reserved
 metadata. It gives no guarantee for language-model KL.
 
+### Circular codes for feature directions
+
+The [trellis implementation](wigra_trellis) keeps the same definition of
+an active direction. It replaces independent scalar codes with overlapping
+windows in a bitstream. It uses the ten-bit [CPTC](https://arxiv.org/abs/2611.22019)
+map from [SealKV, Appendix F](https://arxiv.org/html/2612.02036v1#A6).
+This application runs the code along token positions in each transformed
+direction. The [SealKV control](wigra_trellis/seal.py) runs it along
+channels within each token.
+
+**A path with no stored endpoints.** Let $c_t$ be the unsigned $b$-bit
+symbol at position $t$ in a circular row of length $n$, with the low
+bit first. Let $s_t$ be the $10-b$ bits beginning at that position.
+For a window of ten bits,
+
+$$
+w_t=2^b s_{t+1}+c_t,\qquad
+s_t=w_t\bmod 2^{10-b},\qquad s_n=s_0.
+$$
+
+The window selects a reconstruction $g(w_t)$. Map it to the sum of
+the top six bits of each of $231w_t\bmod1024$ and $312w_t\bmod1024$.
+The resulting 127 bins, counted over all windows and symmetrized,
+define probability cells for the normal distribution. Round twice the
+conditional means to E2M5 and divide by two. There is a single table
+for all six positive widths.
+
+**A conditional oracle.** Fix one standardized row $x$ and one width.
+Relax the equality of the endpoints. Starting with $F_0(s)=0$, compute
+
+$$
+F_{t+1}(u)=\min_{0\le a<2^b}
+\left[F_t((2^b u+a)\bmod 2^{10-b})+(x_t-g(2^b u+a))^2\right].
+$$
+
+Backtrack from the cheapest final state. Keep the path from $s_m$ to
+$s_{n-m}$ and solve the same problem from $s_{n-m}$ to $s_m$ on the
+last $m$ positions followed by the first $m$. The bridge exists for
+$2mb\ge10-b$ because $2m$ transitions can replace every state bit.
+The result is the best circular path **with that middle fixed**.
+Every circular solution was feasible in the first pass, hence
+
+$$
+\min_u F_n(u)\ \le\ \min_{s_n=s_0}\sum_t(x_t-g(w_t))^2
+\ \le\ \sum_t(x_t-g(\widehat w_t))^2 .
+$$
+
+Equality of the endpoints of this interval certifies the optimum in
+real arithmetic. The implementation uses FP32 sums and $m=16$.
+The bound applies at the scale supplied to the search. For a fixed
+decoded vector $v$ and original row $z$, the encoder can subsequently
+fit the least-squares scale $z^\top v/(v^\top v)$, store it in FP16
+and charge two bytes. The open-path cost from the earlier search
+does not bound optimization over all possible scales.
+
+**Allocation.** Estimate six marginal gains offline for each row
+length, averaging squared errors over 512 Gaussian rows normalized to
+unit RMS. Include the fitted scale and its rounding. A missing row
+has unit error. Require strictly decreasing positive gains before
+using marginal sorting. The static control uses calibrated powers.
+The energy control prices a current row by its squared norm times
+the squared norm of its synthesis direction. The prior uses the
+current row and a calibrated cost. The causal policy adjusts that
+cost using the observed prefix queries as above. A direction can
+enter or leave the representation when the first bit changes.
+Sorting optimizes the separable forecast. Errors along a trellis
+are correlated, so realized attention loss need not follow that forecast.
+
+**Costs.** A row uses $\lceil nb/8\rceil$ payload bytes. At a fixed
+window width, encoding and decoding are linear in row length. For
+each group of $r$ rows at a common width, let $R=16\lceil r/16\rceil$,
+$L=R(n+32)$ and $S=2^{10-b}$. The two passes use $127L$ squared-error
+products and $1024L$ path additions. They use at most
+$(1024-S)L+R(S-1)$ path comparisons. The survivor array for one
+16-row batch occupies $2nbS$ bytes and is reused for the bridge.
+At $n=1024$ it needs at most 1 MiB. This array, the two cost buffers,
+temporary symbols and projection arrays are encoding workspace.
+Only the packet persists.
+
+For $f$ matrices of shape $n\times d$ and $Q$ observed query vectors
+summed across sources, the encoding allowance counts
+
+$$
+fnd^2+Q(4nd+d^2+24n+16d+128)+24fnd+127\sum L
+$$
+
+products or divisions. The first term is the frame change. The query
+term covers four attention products, the key sensitivity projection
+and vector operations. The remaining terms cover row processing and
+path costs. For $d>n$, add $fd(d-n)$ for the wider frame.
+Reconstruction adds at most
+$fnd^2+4fnd$ products before the shared attention computation.
+The path counts are separate from the product allowance. Neither
+quantity measures machine instructions or elapsed time.
+
+Alternatively, contract queries and probabilities with the decoded
+coefficient array before materializing keys and values. With $H$ the
+signed rotation of a column of token coefficients, $Z$ the decoded rotated coefficients, $A$ the
+synthesis map and $c$ the center, this uses
+
+$$
+q(H^\top Z^\top A+\mathbf1c^\top)^\top
+=(q A^\top Z)H+(qc)\mathbf1^\top,
+\qquad
+p(H^\top Z^\top A+\mathbf1c^\top)=(pH^\top Z^\top)A+(p\mathbf1)c^\top.
+$$
+
+Each consumer spends $d^2+nd$ matrix products per query per field,
+plus vector operations, decoding, rotation, protected positions and
+the exact suffix. No reconstructed BF16 cache intervenes. This changes
+rounding and may repeat decoding when several layers share a source.
+
+**Per-token control.** For an already complete prefix, keep configurable
+leading and recent positions exact. Rotate each remaining row with
+balanced signs, code each block mean at four bits with a BF16 scale
+and subtract the decoded mean. Scale the residual by its population
+standard deviation with a floor of $10^{-12}$, round the normalized
+input to FP16 at codebook amplitude two and store the corresponding
+BF16 scale. A block can end at the prefix boundary. This CPU adaptation
+uses densely packed mean records, the bridge search and ordinary
+BF16 attention after inverse rotation. It does not reproduce the
+streaming ring, the GPU kernels or their reported throughput.
+
 ### Repricing individual token errors
 
 Allocating bits by direction treats the coefficient error as white over

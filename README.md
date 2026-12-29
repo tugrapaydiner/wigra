@@ -374,6 +374,63 @@ All run in the same checkpoint and prompt harness. The code uses its own
 CPU packing and kernels. The [derivation](THEORY.md) specifies the
 forecasts, approximations and accounting conventions.
 
+### Trellis coding at the prefill boundary
+
+The [circular codec](wigra_trellis) encodes each active direction with
+one to six bits per token and a shared row scale. Its [path bound](THEORY.md#circular-codes-for-feature-directions)
+separates optimization of a code at a given scale from the forecast
+used to allocate rank. The results above use the earlier codecs.
+
+Run this example after fitting the Bolt transforms and responses below.
+The first call to `gains` estimates a reusable curve on synthetic Gaussian
+data. It is independent of the prompt. Both encoders reject packets that
+exceed either the global byte cap or the encoding product allowance.
+
+```python
+import os
+from pathlib import Path
+
+import torch
+from bench.assets import BOLT
+from bench.tasks import wiki
+from wigra.bolt import Cursor, Prefix, load, prefill
+from wigra_trellis.attention import gains, project
+from wigra_trellis.seal import seal
+
+root = Path(os.environ["DATA"])
+model, tokenizer = load(root / BOLT)
+example = next(wiki(root, tokenizer, "train", 1024, 1, 64))
+dense, queries = prefill(model, example.prefix, observe=8)
+frame = torch.load(root / "transform.pt", weights_only=True)
+for key, response in torch.load(root / "response.pt", weights_only=True).items():
+    frame[key]["weight"] = response
+
+gains(1024)
+limits = dict(budget=1_228_800, max_products=16 * 1024 * 512**2)
+packed = project(dense.global_kv.pairs, queries, frame, **limits)
+control = seal(dense.global_kv.pairs, **limits)
+prompt = Prefix(dense.length, dense.local, packed)
+hidden = Cursor(prompt, 64).hidden(model, example.suffixes[0])
+print(packed.nbytes, packed.work, control.nbytes, control.work)
+```
+
+For the same code family, set `policy="static"` for widths fitted before
+the prompt, `"energy"` for current unweighted costs, `"prior"` for the
+calibrated cost of this write or `"causal"` to update the price from
+observed queries. The default protects 90% of the total plane capacity
+in equal shares across fields. `direct=True` on the compressed `Prefix`
+moves two transforms to the consumer side. It decodes coefficients on
+each call. The [SealKV](https://arxiv.org/abs/2612.02036) CPU control
+uses the same search across channels, with four exact sinks and block
+means. It uses ordinary reconstruction.
+
+The product cap excludes training, the reusable gain curve, dense prefill
+and the consumer. `work` also reports path additions, a comparison bound
+and the product allowance for reconstructing all fields once. These
+counts do not equal elapsed time. The retained payload excludes shared
+transforms, temporary arrays and Python objects. In a serving application
+release the dense global prefix and probes after encoding.
+
 ### Looped decoding on a shared prefix
 
 The [depth schedules](wigra/loop.py) follow the prelude, repeated core
