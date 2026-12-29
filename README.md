@@ -1043,6 +1043,20 @@ and use them as the interval for a constant rate contrast. Apply the
 same three-way decision rule to each comparison separately. The small
 sample and multiple comparisons limit power, especially for recall.
 
+Use the complete RWKV evidence directory to check the pairing,
+including the repeated dense runs. Keep each `*.work.csv` beside its
+score file. The [verifier](bench/inverse_report.py) reads the integer
+histograms, recomputes the charge at the reported peak allocation and
+checks the implied sum of product bounds. Aggregate rank histograms
+cannot establish the order of individual reallocations. Replaying the
+model regenerates those counts.
+
+```sh
+python -m bench.inverse_report "$OUT/rwkv" "$OUT/inverse" \
+  --build "$OUT/inverse-text.csv" "$OUT/inverse-records.csv"
+python -m bench.inverse_report "$OUT/rwkv" "$OUT/inverse"
+```
+
 ### C4 test of the Bolt global cache
 
 We specified this comparison before scoring Bolt on C4. It uses the same
