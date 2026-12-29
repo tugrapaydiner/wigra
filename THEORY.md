@@ -2861,6 +2861,185 @@ third requires future queries as well. None is an eligible deployment
 method. All five caches are fixed before comparing them with future
 reads. The ranking against downstream KL and recall remains empirical.
 
+### A hidden read and the limits of separate prices
+
+A poor read after an apparently economical write can have two distinct
+causes. The next request may be unknown. Even with that request revealed,
+pricing keys and values separately may fail to describe how they interact.
+The [finite oracle](bench/price_oracle.py) distinguishes these cases.
+
+Fix one prefix and a finite set $A$ of feasible plans for it. Each plan
+chooses a key field and a value field at each source. Every choice has
+a nonnegative integer plane count. Keep only plans within the common
+cap. A possible later read $u$ has nonnegative loss
+
+$$
+L_u(a)=\sum_s c_{us}(a_{sK},a_{sV}).
+$$
+
+A source can include several attention consumers, so a field pair is
+selected only once for all of them. The two labels in a pair can interact
+arbitrarily. Let $U$ be the number of possible reads and
+$R_{ua}=L_u(a)-\min_b L_u(b)$. All statements below condition on this
+prefix, loss table and library. The oracles may know all possible reads
+but must commit before learning which one will be scored.
+
+#### Hiding the request
+
+A single plan incurs at least $G=\min_a\max_u R_{ua}$ worst-case regret.
+Randomizing can help if the request is fixed before the draw. The value
+of that game is
+
+$$
+G_{\rm mix}
+ = \min_{p\in\Delta(A)}\max_u (R p)_u
+ = \max_{q\in\Delta(U)}\min_a (q^\top R)_a.
+$$
+
+This is finite minimax, or LP duality for the first expression with one
+upper bound per read. Any distribution over reads gives a lower bound.
+Any distribution over plans gives an upper bound. If nature sees the
+actual draw first, the best random policy has value $G$ since
+$\mathbb E_p\max_u R_{ua}\ge G$. Future-aware choices have regret zero.
+The gap concerns this restricted library. In particular, $G$ need not
+lower-bound a different codec.
+
+#### Stability to opportunity costs
+
+An allocation rule often compares prospective losses after adding other
+costs, such as a penalty for moving a slot. Give a common price $P(a)$ to
+every plan before the read is known. After adding the same surcharge
+$h(a)$ to both criteria, select $b\in\arg\min_a(P(a)+h(a))$.
+Write $\operatorname{osc}(z)=\max_a z_a-\min_a z_a$. Then
+
+$$
+\sup_{u,h}
+  \left[L_u(b)+h(b)-\min_a(L_u(a)+h(a))\right]
+  = \max_u\operatorname{osc}(L_u-P).
+$$
+
+For the upper bound subtract the two objectives and use the optimality
+of $b$ for the predicted one. For the reverse direction choose a read
+and plan attaining the largest residual range and its maximum.
+Use $h=-P$ plus $\epsilon$ times the Hamming distance to that plan.
+It is the unique minimizer. As $\epsilon$ decreases to zero, the regret
+approaches the residual range. A constant shift can make the surcharges
+nonnegative. When $P$ is additive over fields this argument uses only
+additive surcharges, which can also be shifted field by field.
+
+This equality is a worst-case sensitivity statement. The surcharge
+need not occur in the deployed decoder. With a particular price one can
+also bound the regret of an approximate optimizer by the residual range
+plus its suboptimality in the priced objective.
+
+#### An arbitrary price for each whole plan
+
+Let $J$ be the minimum of this worst-case range over all common $P$.
+To achieve width $t$ we need offsets $b_u$ with
+$b_u\le L_u(a)-P(a)\le b_u+t$. The intervals for each $P(a)$
+intersect exactly when, for every pair of reads,
+
+$$
+b_u\ge b_v+d_{vu}-t,\qquad d_{vu}=\max_a(L_u(a)-L_v(a)).
+$$
+
+Summing around cycles proves that $t$ must be at least the maximum
+directed cycle mean of $d$. Conversely, at that mean every cycle of
+weights $d_{vu}-t$ has nonpositive sum. Longest walk distances from
+one vertex are finite and satisfy all inequalities. Choosing any
+price in each intersection completes the construction. Thus the
+maximum cycle mean is exactly $J$. It suffices to check closed walks
+of lengths 1 through $U$, because every longer walk decomposes into
+cycles of no greater maximum mean.
+
+Subtracting arbitrary row offsets from $L$ leaves cycle weights
+unchanged in sum. The implementation uses $R$. Two reads give
+$J=\operatorname{osc}(L_1-L_2)/2$. Pairs can miss the obstruction.
+For the three rows $(0,0,0),(0,0,1),(0,1,1)$ all pair bounds are
+$1/2$, while the three-edge cycle has mean $2/3$.
+
+#### A price for each individual field
+
+Let $X_a$ contain the indicators for the chosen labels, omitting
+a cheapest reference label in each field. This fixes an irrelevant
+constant. With $P(a)=X_a x$ a single common vector of prices gives
+
+$$
+D=\min_x \max_u\operatorname{osc}(L_u-Xx).
+$$
+
+The optimum has an exact dual. Let $p,q$ be probability measures on
+read and plan pairs with the same read marginal and the same marginal
+for each field label **averaged over reads**. Then
+
+$$
+D=\max_{p,q}\big(\mathbb E_p L-\mathbb E_q L\big).
+$$
+
+Indeed impose $L_u(a)-X_a x-b_u\le t$ and
+$X_a x+b_u-L_u(a)\le0$ for every pair. Multiply the upper inequalities
+by $p_{ua}$ and the lower ones by $q_{ua}$. The offsets and field prices
+cancel under exactly the stated marginal constraints, and the coefficient
+of $t$ is one. Conversely these constraints are the full dual of the LP
+minimizing $t$ over free $x,b,t$. It is feasible and bounded, so the
+values coincide. For a single read, two distributions on plans can
+have identical individual labels in distribution yet different loss
+because the key and value labels co-occur differently.
+
+In particular consider four feasible plans agreeing outside one
+source. Write $c_{ij}$ for their losses with two key and two value
+choices. The uniform distributions on opposite diagonals give
+
+$$
+D\ge |c_{00}+c_{11}-c_{01}-c_{10}|/2.
+$$
+
+If these are the only four plans and the only read, equality holds.
+Subtract one fourth of the signed mixed difference on one diagonal
+and add it on the other. The resulting table has zero mixed difference
+and hence is additive. The residual has precisely the claimed range.
+
+The values satisfy $0\le G_{\rm mix}\le G\le J\le D$.
+The middle inequality follows by setting $h=0$ and taking a minimizer
+of the common price. Allowing a different additive vector for every
+revealed read gives another lower bound on $D$, namely the maximum of
+the single-read optima. No sum of the two lower bounds is implied.
+For a single read with unit off-diagonal loss and zero diagonal loss,
+$G=J=0$ but $D=1$. With two opposite preferences for a binary key
+and no value effect, each single-read optimum is zero while
+$G_{\rm mix}=1/2$ and $G=J=D=1$.
+
+#### Numerical certificates
+
+The program lists feasible plans in lexicographic order. If each of
+$S$ sources has $m$ labels per field, enumeration visits $m^{2S}$
+plans. For $N$ feasible plans, the unrestricted oracle uses
+$O(U^2N+U^4)$ work with direct closed-walk recurrence. The additive LP
+has $2S(m-1)+U+1$ variables. Start with the cheapest plan, each single
+label change and the extreme losses. Add each read's extreme residuals
+after a solve. In exact arithmetic each iteration either attains the
+full optimum or adds a constraint. All these calculations are offline.
+
+The solver proposes prices and dual multipliers. The verifier treats
+the supplied binary64 costs as exact rational numbers. It accumulates
+the source sums at a common power-of-two denominator. Prices are rounded
+in units of the largest within-read range divided by $2^{42}$. Their
+maximum residual range on the **entire** library gives an upper bound.
+For the lower bound, round the signed multipliers on the same integer
+grid. Cancel each read's mass imbalance at its reference plan. Cancel
+each remaining feature imbalance with a transfer between the reference
+and its single-label change in one read. Such changes are feasible for
+every reachable label, since the other fields are cheapest. Normalize
+the positive and negative parts by their common total. Zero mass gives
+the trivial lower bound. The two mixture distributions for $G_{\rm mix}$
+are normalized and checked separately.
+
+The checker accepts an interval only if the exact gap is at most
+$5\cdot10^{-8}$ times the largest within-read range. Constant losses
+within every read yield zero throughout. This certifies the optimization
+of the supplied measurements. It cannot remove error in the model's
+floating-point attention or establish representativeness of the sample.
+
 ### Repricing individual token errors
 
 Allocating bits by direction treats the coefficient error as white over

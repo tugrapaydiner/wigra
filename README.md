@@ -562,6 +562,41 @@ lower bound](THEORY.md#trading-precision-between-tokens-and-directions)
 refer to the estimated distortion. Accuracy and service latency need
 separate measurements.
 
+### What if the next read is unknown?
+
+The [finite oracle](bench/price_oracle.py) keeps the same feasible plans
+for every possible request. It computes the minimum worst-case regret
+when the allocator must choose one plan or can randomize before the
+request is revealed. It also measures how well a single price for each
+field can represent losses that depend jointly on keys and values.
+
+In this example, each read favors a different key label. A fixed plan
+loses one unit in the worst case. Randomizing halves the worst expected
+loss when the reader cannot see the draw. The arrays have axes
+`(source, field, label)` for plane counts and
+`(read, source, key label, value label)` for losses.
+
+```python
+import numpy as np
+from bench.price_oracle import Library
+
+plans = Library(np.ones((1, 2, 2), dtype=int), capacity=2)
+losses = np.array([[[[0., 0.], [1., 1.]]], [[[1., 1.], [0., 0.]]]])
+mix, randomized = plans.randomized(losses)
+prices, separate = plans.solve(losses)
+print(plans.pure(losses), randomized.lower, randomized.upper)
+print(plans.joint(losses), separate.lower, separate.upper)
+plans.verify_mixture(losses, mix)
+plans.verify(losses, prices)
+```
+
+The [bounds and proof](THEORY.md#a-hidden-read-and-the-limits-of-separate-prices)
+distinguish the cost of hiding a request from the cost of pricing two
+interacting fields separately. The price bounds allow arbitrary common
+surcharges on the feasible plans. The solver uses SciPy. The independent
+certificate checks use NumPy and integer arithmetic. These are offline
+comparisons with access to the finite loss table.
+
 ### Quantizing rotary key pairs
 
 The [pair codec](wigra_pairs.py) adapts
