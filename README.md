@@ -1057,6 +1057,49 @@ python -m bench.inverse_report "$OUT/rwkv" "$OUT/inverse" \
 python -m bench.inverse_report "$OUT/rwkv" "$OUT/inverse"
 ```
 
+### Do head errors cancel after projection?
+
+We specified a separate diagnostic before inspecting the C4 scores.
+Replay the calibrated NumPy recurrence on the first eight text
+documents, at layers 0, 4, 9, 14, 19 and 23 and zero-based writes
+127 and 383. These 96 snapshots are a subset of the cut audit.
+Each replay starts with empty memory. Future inputs become available
+to the diagnostic only after the layer has run.
+
+The [projected loss](THEORY.md#accounting-for-interference-between-projected-head-outputs)
+retains cross terms between all output columns. For each of six plans
+measure the gap to the best projected loss. The plans are the live
+decision, write energy, frozen ranks, an optimum for each of two
+additive costs (diagonal and separate head projections), and a local
+search over pairs of heads. Record the best feasible loss seen across
+these choices and the search tree as the upper bound. For each plan,
+compare the diagonal cost, the sum of its projected head costs and
+the projected cost of its joint output. This separates cancellation
+within and between heads.
+
+All options use the same incoming memory, rotations, packing,
+cut limits and total. Hold the next eight inputs fixed and apply no
+further compression. Use the grid in [the solver](bench/coupled_solver.py)
+for all loss tables. A certificate is exact for the stored objective
+only when its integer endpoints coincide. Keep every open interval
+after 4,096 expansions. Average within documents first and report
+paired differences descriptively. This diagnostic has no pass criterion
+and cannot establish an improvement in model predictions.
+
+```sh
+python -m bench.coupled_reads "$DATA" "$DATA/center4.npz" "$OUT/reads.csv"
+```
+
+The [runner](bench/coupled_reads.py) accepts half-open `--start` and
+`--stop` ranges. Retain the companion `*.gram.csv` file for each range.
+In the action strings, digit $h$ counts how many directions head $h$
+removes. The `a` columns store diagonal prices in head order, with
+three entries per head. The `b` columns retain the interactions
+within each head in the same order. One tick is $2^{\text{grid}}$.
+Each matrix stores its lower triangle, with zeros above the diagonal.
+The first row is the reference with zero removals, followed by the
+two action differences per head.
+
 ### C4 test of the Bolt global cache
 
 We specified this comparison before scoring Bolt on C4. It uses the same

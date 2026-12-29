@@ -1448,6 +1448,120 @@ problem. It gives no bound on whole-model KL or on performance with
 feedback and subsequent compression. For summaries first average the
 48 snapshots within each document. They share one trajectory.
 
+### Accounting for interference between projected head outputs
+
+The diagonal read cost above omits both within-head and between-head
+interactions. These matter even with every future input fixed. Two
+equal scalar errors at different heads have the same diagonal loss
+whether their output columns agree or have opposite signs. Their
+combined squared errors can be four and zero, respectively.
+
+For head $h$, let $O_h$ be its block of output columns and let
+$\delta_{hkj}$ be the change in its normalized read at offset $j$ after
+cutting $k$ directions and packing. Form the vector
+
+$$
+v_{hk}=\operatorname{concat}_{j=1}^8
+    O_h\left(g_{hj}\odot\gamma_h\odot\delta_{hkj}\right).
+\qquad
+L(a)=\frac{1}{8d}\left\|\sum_h v_{h,a_h}\right\|_2^2 .
+$$
+
+Use the signed gates and normalization gains. The bias and value bonus
+are the same for every choice. For these eight inputs we propagate
+each alternative state through the full affine recurrence, without
+compressing again. Use the checkpoint projection in double precision
+without casting the perturbed reads to the checkpoint dtype. This is a
+conditional layer loss. It excludes later layers and the effect of
+new predictions on subsequent inputs.
+
+Compare the projected loss to the sum of separate head costs
+$B(a)=\sum_h\lVert v_{h,a_h}\rVert_2^2/(8d)$. The difference
+$L(a)-B(a)$ is exactly twice the sum of pairwise inner products
+between distinct heads divided by $8d$. Likewise, $B(a)$ minus
+the earlier diagonal cost collects the within-head cross terms.
+These identities hold before rounding. In the replay, the original
+diagonal weights also include FP32 reductions. Both additive costs
+can be optimized with the same menu solver. Comparing their plans
+under $L$ measures the cost of dropping these interactions.
+
+**A finite problem.** Stack the sum of the zero-cut vectors and the
+two differences $v_{hk}-v_{h0}$ per head as the columns of $Z$.
+Use zero differences for unavailable choices. Divide $Z^\top Z$ by
+$8d$ and round each entry to the nearest multiple of a power of two $u$
+chosen to give at most $2^{40}$ ticks in absolute value. Call the
+integer table $G$. If $z(a)$ selects the constant and the nonzero
+choices, the stored loss in ticks is $F(a)=z(a)^\top G z(a)$. The
+difference between $uF$ and evaluation on the unrounded double Gram
+table is at most $(H+1)^2u/2$, by summing the entrywise errors. This
+also bounds the displacement of the optimum, since it holds uniformly
+over the feasible set. The allowance covers rounding the table, not
+the floating-point operations used to produce it.
+
+**A lower price for a change.** Fix any feasible reference plan $a$.
+For each alternative $j$ at one head let $b_j$ be its change to $z(a)$.
+Write $x_j=1$ if it is taken, with at most one change per head. Let
+$K_{jk}=b_j^\top G b_k$ and $d_j=2b_j^\top Gz(a)+K_{jj}$. Then
+
+$$
+F(a')-F(a)=\sum_j d_j x_j+\sum_{j\ne k} K_{jk}x_j x_k .
+$$
+
+For any integer matrix $R$ with one column per alternative and scale
+$s=64$, put $E=sK-R^\top R$. For each alternative $j$ of head $h$
+set the price of changing to $j$ to
+
+$$
+p_j=s d_j-\lVert R_{:j}\rVert_2^2+
+\sum_{t\ne h}\min\left(\{0\}\cup\{E_{jk}: k\text{ belongs to }t\}\right).
+$$
+
+Keeping the reference action costs zero. Then $\sum_j p_j x_j$ is
+a lower bound on $s(F(a')-F(a))$. Expand the right hand side, separate
+$\lVert Rx\rVert_2^2\ge0$ and lower-bound the remaining ordered cross
+terms from each chosen row, one other head at a time. This works even
+if rounding made the table indefinite. Minimize the additive prices
+subject to the original cut total with the
+[two-removal algorithm](#selecting-a-single-capacity-without-sorting).
+
+**Search and certificate.** The [solver](bench/coupled_solver.py)
+uses a feasible additive plan followed by improving one- and two-slot
+exchanges. To construct $R$ it tries rounded triangular factors of
+$sK-t\,\operatorname{blockdiag}_h K$ for $t=64,56,\ldots,0$ and
+keeps the best lower bound. The integer residual is recomputed for
+each trial. No accuracy assumption about a factor is needed.
+
+Force a change and minimize the remaining prices. If the resulting
+lower bound on improvement cost is nonnegative, that change cannot
+occur in a strictly better solution. The reference itself remains
+available. Repeat this deletion and repricing at most six times,
+keeping the best certificate. Within a branch, fixing alternative $i$
+makes its interactions with every remaining $j$ known. Add
+$2sK_{ij}$ to each remaining change cost and remove the corresponding
+row minimum for the now fixed head. For an unchanged head remove just
+the row minimum. The same proof now applies to the free heads. Use the
+larger of this bound and the parent bound. Evaluate every proposed
+complete plan with $G$ to get an upper bound.
+
+A branch enumerates every allowed action of one free head. Prune
+infeasible totals and branches whose lower bound reaches the best
+feasible loss. Thus the minimum of the incumbent and all open lower
+bounds never exceeds the optimum. Stop on equality or after 4,096
+expansions. The search can take exponential work to close a gap.
+It is solely an offline diagnostic and consumes no live rank or
+prediction budget.
+
+**Integer ranges.** With $H\le32$, $|K_{ij}|\le2^{42}$ and
+$|d_j|\le136\cdot2^{40}$. Each factor column has squared norm at most
+$2^{48}$ by construction. Each of at most 31 other heads contributes
+a residual discount or a known interaction of magnitude at most
+$2^{49}$. Hence a live change price has magnitude below $2^{55}$.
+A disabled action starts at $2^{61}$ and its subsequent adjustments
+are below $2^{55}$ in magnitude. Any completion using it costs more
+than $2^{60}$ in changes, whereas every legal combination costs less
+in absolute value. Array computations fit signed 64-bit integers.
+Menu differences, sums and heap keys use Python integers.
+
 ### Paired tests of memory retention
 
 For each checkpoint let $M$ be six times the number of eligible
