@@ -1082,6 +1082,17 @@ resulting quantities equally over documents within each task.
 These conditional diagnostics yield neither population intervals
 nor bounds on recall.
 
+After assembling the [Bolt evidence](#verifying-the-c4-comparisons),
+build the [read audit](bench/hidden_report.py) and check it against
+the same Bolt manifest. Verification checks the feasible plans and
+the primal and dual certificates without running the models.
+
+```sh
+python -m bench.hidden_report "$OUT/bolt" "$OUT/hidden" --build \
+  "$OUT/reads-text.csv" "$OUT/reads-records.csv"
+python -m bench.hidden_report "$OUT/bolt" "$OUT/hidden"
+```
+
 ### Measuring C4 service cost
 
 [Service time](bench/retention_service.py) uses the
@@ -1122,6 +1133,51 @@ live resident bytes and the process high-water mark are separate
 measures. The last includes initialization, allocator retention and
 faulted pages. Adding resident measurements across methods would
 count shared pages repeatedly.
+
+### Verifying the C4 comparisons
+
+The [evidence builder](bench/retention_pack.py) joins disjoint scores
+by document, checks companion files and refuses to overwrite a result.
+Use a clean checkout with full history. Record the revision used for
+the timing runs in `SERVICE` and supply the CPU family and compiler
+version as `CPU` and `COMPILER`. Use short public descriptions of the
+hardware and toolchain. Run the following in the output environment
+used for scoring. For sharded jobs, list each subset's score files
+after its corresponding flag. Keep the companion files alongside them
+with their original suffixes.
+
+```sh
+python -m bench.retention_pack rwkv "$DATA" "$OUT/rwkv" \
+  --native "$OUT/rwkv-text.csv" "$OUT/rwkv-records.csv" \
+  --replica "$OUT/replica-text.csv" "$OUT/replica-records.csv" \
+  --text-time "$OUT/rwkv-text-time.csv" --records-time "$OUT/rwkv-records-time.csv" \
+  --service "$SERVICE" --cpu "$CPU" --compiler "$COMPILER"
+python -m bench.retention_pack bolt "$DATA" "$OUT/bolt" \
+  --native "$OUT/bolt-text.csv" "$OUT/bolt-records.csv" \
+  --replica "$OUT/replica-bolt-text.csv" "$OUT/replica-bolt-records.csv" \
+  --text-time "$OUT/bolt-text-time.csv" --records-time "$OUT/bolt-records-time.csv" \
+  --service "$SERVICE" --cpu "$CPU" --compiler "$COMPILER"
+for model in rwkv bolt; do
+  python -m bench.retention_archive "$model" "$OUT/$model" --history --data "$DATA"
+done
+```
+
+[Verification](bench/retention_archive.py) recomputes the complete
+comparison from the score tables. This includes the simultaneous
+intervals, deployment checks, replication contrasts and diagnostic
+audits. It checks all field counts on Bolt and enumerates all 15,625
+combinations for each audited document before applying the plane cap.
+For RWKV it verifies the cut schedule, transfer counts and inequalities
+between conditional objectives.
+
+The default check needs only the evidence directory and the numerical
+analysis dependencies. `--history` checks the ancestry and selected
+source files at the recorded revisions. `--data` also checks the
+checkpoint files, tokenizers, training and evaluation inputs and the
+contents of all fitted numerical arrays. Neither option reruns the
+models. Rerunning the quality and timing commands is a separate step.
+File digests detect changes relative to a trusted manifest. They give
+no guarantee about how a table was generated.
 
 ### Evaluation protocol
 

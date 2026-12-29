@@ -5,9 +5,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .ledger import NAMES
-from .tasks import _chat, _labels
-
 SEED = 813712
 
 
@@ -85,6 +82,7 @@ def _labels_for(plan, choices):
 
 def bolt_records(unit, background, tokenizer):
     """Eight independent suffix branches on one global prefix."""
+    from .tasks import _chat, _labels
 
     def encode(s):
         return tokenizer.encode(s, add_special_tokens=False)
@@ -119,6 +117,8 @@ def bolt_records(unit, background, tokenizer):
 
 def rwkv_records(unit, background, tokenizer):
     """Eight teacher-forced probes with no repeated key and independent answers."""
+    from .ledger import NAMES
+
     encode = tokenizer.encode
     plan = schedule(unit)
     keys = np.random.default_rng([SEED, int(unit), 4]).choice(

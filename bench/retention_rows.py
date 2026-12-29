@@ -9,7 +9,7 @@ from itertools import chain
 import numpy as np
 
 from bench.corrections import schedule
-from bench.retention import COLUMNS
+from bench.retention_design import COLUMNS
 from bench.retention_stats import COUNTS
 
 # SHA-256 of the ordered little-endian int32 document indices in population.npz.
