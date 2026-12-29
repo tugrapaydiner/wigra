@@ -2579,6 +2579,21 @@ original impact. A fixed precision profile uses the training energy
 in each analysis direction. A prefix-dependent profile can replace
 that energy with the magnitude of the actual write.
 
+For the C4 cache comparison, `--empirical` selects
+
+$$
+b_j^{\rm emp}=\rho^{0.35}
+(\operatorname{tr}(\widehat F)/d)^{0.65}
+\,v_j^\top\frac{N(P)+N(\widehat F)}{2}\,v_j .
+$$
+
+The two projected terms use the same floors. This variant removes
+the identity component, increases the coefficient on the empirical
+metric and gives its scale more weight in the geometric mean. It
+keeps the same training observations, synthesis rows and $R_j$.
+Both formulas are positive when the field response and the estimated
+trace are positive. They are heuristics for anisotropic noise.
+
 ### Trading precision between tokens and directions
 
 The [balanced encoder](wigra_trellis/balance.py) reserves one FP16
@@ -2695,6 +2710,156 @@ of $6fd$ upgrades. For the fixed iteration cap $k\le4$ the extra
 work is $O(Qnd+kfdn+(k+1)fd\log(fd))$ and the extra temporary matrices
 are $O(fdn)$. Reconstruction adds $fdn$ divisions. Expensive path
 search runs once, after the last accepted plan.
+
+### Common work limits for the Bolt comparison
+
+Fix $f=6$ fields, $d=512$ coordinates per field, $n\in\{1024,2048\}$
+tokens and $Q=56w$ query vectors for a live observation window of
+length $w$. Charge the global sources once each. Later consumers of
+the third source share its reconstructed keys and values in a forward
+call. The [comparison](bench/bolt_retention.py) reconstructs all
+methods and uses the same BF16 attention operator on each result.
+
+**Rank control.** For the balanced representation the capacity in
+planes is
+
+$$
+B=\left\lfloor
+  \frac{1200n-f(13d+2n)}{n/8}
+\right\rfloor.
+$$
+
+The 13 bytes per coordinate account for four exact BF16 positions,
+one width tag, one FP16 center and a reserved FP16 scale. A zero-width
+row uses no scale, saving two bytes without increasing $B$. The two
+capacities are 9,192 and 9,348. Omitting gains raises each by 96.
+In the locked control, compute the widths from training energy times
+the fitted metric at that same reduced $B$. Keep them fixed while
+optimizing the gains on the actual prefix. In the gain argument
+above, a decrease with the old widths suffices for acceptance, so
+monotonicity still holds. Add $8fd$ products for forming and pricing
+the training terms. Locking fixes active rank as well as widths.
+The output factors, norms and gains still depend on the prompt.
+
+**Other codecs.** Use the preceding product and path formulas for
+the trellis, balanced, block and pair codecs. For the grouped INT2
+controls allow $8fnd$ products or divisions to encode and $4fnd$ to
+reconstruct. This covers even the uncompressed positions at the
+grouped rate. The group step uses one division per group and label
+formation one per entry. Decoding needs one multiplication per entry.
+
+For the scalar direction and rotated scalar controls use
+
+$$
+C_{\rm enc}=fnd^2+c fnd+Q[(4+r)nd+d^2+24n+16d+128],
+\qquad C_{\rm read}=fnd^2+8fnd.
+$$
+
+The dense projection or rotation costs at most $fnd^2$ products.
+The second term covers centering, normalization, score construction
+and scaling. Use $(c,r)=(32,0)$ for ordinary encoding and $(96,1)$
+for refinement. The latter permits two more proposals, each with
+an unscaled and a rescaled reconstruction. The additional $Qnd$
+covers the matrix of token sensitivities. No live observations are
+charged for the prior-only and rotated scalar controls. Guarded
+allocation uses 16 observed positions. Under $C_{\rm enc}\le16nd^2$
+the largest feasible refined windows are 14 and 15 positions. One
+more would cost 101.57% and 102.55% of the allowance, respectively.
+The trellis methods use eight observed positions when live. The
+ordinary projections and the gain updates use the prices above.
+
+**Path work.** Each active row belongs to one of at most $6f$ groups
+by field and positive width. Padding a group to 16 lanes adds at most
+15 rows. The number of transitions in the two trellis passes is
+bounded by
+
+$$
+1024(n+32)(fd+15\cdot6f)\le15nd^2.
+$$
+
+For SealKV the row length is $d$, there is one width per field, and
+rounding the row count up to 16 gives at most $n$. The corresponding
+bound is $1024(d+32)fn\le15nd^2$. Path comparisons are bounded by the
+same quantities. These are limits on path search, excluding unrelated
+integer comparisons such as sorting, code lookup or clipping.
+
+The product allowances exclude common dense prefill and suffix
+attention, fixed query capture during prefill, non-product elementary
+functions, packing and memory traffic. The timed implementation pays
+for these operations. Constants for the calibrated matrix operations
+are specific to this checkpoint and these prefix lengths. The bounds
+alone imply neither lower total resource use nor faster inference.
+
+### Testing a prefix price on later attention reads
+
+The [offline audit](bench/forecast_audit.py) collects five choices for
+each of six fields. They come from the balanced, locked, prior-only,
+pooled and unit-gain encoders. All five use the same synthesis frame
+and reserve the same number of bytes for tags, gains and row scales.
+Let $b_{s,j,a}$ be the number of planes in choice $a$ for field $j$
+of source $s$, with $j=0$ for keys and $j=1$ for values. Every choice
+satisfies the field floor. Combining choices is feasible under the
+reserved layout when the total is at most $B$. Freed scale bytes are
+not traded for planes.
+
+Price each choice under the candidate's live prefix metric $W$, even
+for a choice made with different information. Record three losses.
+
+1. The forecast $F$ above evaluated at the stored gains and widths.
+   Its continuous relaxation gives the prefix-only lower bound.
+2. The realized coefficient distortion $\sum_{j,t} W_{jt}
+   (\widehat z_{jt}-z_{jt})^2$, measured after coding, inverse rotation
+   and unscaling. This uses the actual coefficients before synthesis,
+   without access to a suffix. These two objectives have different
+   scales. The forecast models the redistribution of a row's energy.
+3. The error on later attention reads. Capture every query after
+   positional rotation in the dense suffix, every dense suffix key
+   and value, and the causal mask. For query $q$ at suffix position
+   $t$ let
+
+$$
+Y_{q,t}(K,V)=
+\operatorname{softmax}\!\left(
+ q[K;K^{+}_{\le t}]^\top\right)
+ [V;V^{+}_{\le t}] .
+$$
+
+Here the superscript $+$ denotes the corresponding suffix branch.
+Use the original BF16 arrays or the reconstructed BF16 arrays, promoted
+to FP32 for this intervention. Sum the squared distances between
+$Y_{q,t}(\widehat K,\widehat V)$ and $Y_{q,t}(K,V)$ over all positions,
+branches and consumers of that source. Sum in FP64. Divide the total
+over sources by the corresponding dense squared norm for each document.
+These counterfactuals keep the dense queries and suffix tensors fixed.
+They measure sensitivity of the attention operation before the output
+projection. They omit feedback through later layers.
+
+**Finite library.** For each objective let $c_s(a,b)$ denote the
+source loss with key choice $a$ and value choice $b$. The first two
+objectives add across the two fields. The third includes their joint
+effect on the read. With sources in layer order compute
+
+$$
+V_s(r)=\min_{a,b}
+\{V_{s-1}(r-b_{s,0,a}-b_{s,1,b})+c_s(a,b)\}.
+$$
+
+The empty prefix of sources costs zero at zero planes and infinity
+elsewhere. Discard out-of-range states, then minimize over $0\le r\le B$.
+Any optimal plan ends with some pair $(a,b)$ and an optimal predecessor
+at the remaining cost. This proves exactness by induction. Ties use
+lexicographic order of the complete sequence of names. With $S$ sources
+and $m$ choices, the dynamic program takes $O(SBm^2)$ scalar relaxations
+and $O(SB)$ labels with backpointers. The implementation carries the
+short paths in each label, with $S=3$ and $m=5$.
+
+Every intact method is available. Accordingly the hindsight read
+minimum lower-bounds each library member's error under this intervention.
+It is not a lower bound on all possible codecs. The first two selections
+use only the prefix, but require encoding all five alternatives. The
+third requires future queries as well. None is an eligible deployment
+method. All five caches are fixed before comparing them with future
+reads. The ranking against downstream KL and recall remains empirical.
 
 ### Repricing individual token errors
 

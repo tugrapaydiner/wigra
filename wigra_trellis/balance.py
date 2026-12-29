@@ -25,13 +25,13 @@ class Balance:
     loss: torch.Tensor
 
 
-def optimum(a, w, scale, planes, rate, reserve):
-    """The minimum over widths for a fixed vector of stored token gains."""
+def optimum(a, w, scale, planes, rate, reserve, *, locked=None):
+    """Price a gain vector, optimizing widths unless the control fixes them."""
     variance = scale.double().square()
     amplitude = _mv(a, variance)
     sensitivity = _mv(w, 1 / variance)
     cost = amplitude * sensitivity
-    levels = allocate(cost, rate, planes, reserve=reserve)
+    levels = allocate(cost, rate, planes, reserve=reserve) if locked is None else locked
     distortion = torch.cat((rate.new_ones(1), 1.0 - rate.cumsum(0)))
     noise = distortion[levels.long()]
     loss = (cost * noise).sum()
@@ -85,19 +85,24 @@ def lower_bound(a, w, planes, rate, reserve):
     return float((price * noise[widths.long()]).sum())
 
 
-def solve(a, w, planes, rate, reserve, steps):
+def solve(a, w, planes, rate, reserve, steps, *, fixed_cost=None):
     """Alternate exact width updates and monotone rounded gain proposals."""
     _objective(a, w, planes, rate, reserve)
     if not isinstance(steps, int) or not 0 <= steps <= 4:
         raise ValueError("invalid step limit")
     rate = rate.double()
+    locked = None
+    if fixed_cost is not None:
+        if fixed_cost.shape != a.shape[:-1] or fixed_cost.device.type != "cpu":
+            raise ValueError("expected a static cost per field and direction")
+        locked = allocate(fixed_cost, rate, planes, reserve=reserve)
     x = a.double()
     y = w.double()
     initial = torch.ones_like(x[:, 0, :], dtype=torch.float16)
-    state = optimum(x, y, initial, planes, rate, reserve)
+    state = optimum(x, y, initial, planes, rate, reserve, locked=locked)
     for _ in range(steps):
         gain = propose(x, y, state)
-        candidate = optimum(x, y, gain, planes, rate, reserve)
+        candidate = optimum(x, y, gain, planes, rate, reserve, locked=locked)
         if candidate.loss >= state.loss:
             break
         state = candidate
@@ -143,9 +148,11 @@ def forecast(pair, probe, fit, live, mix, sinks):
     return result
 
 
-def work(n, d, fields, queries, steps, shapes):
+def work(n, d, fields, queries, steps, shapes, *, locked=False):
     base = _operations(n, d, fields, queries, shapes)
     extra = queries * (n * d + 8 * d + 8 * n)
+    if locked:
+        extra += 8 * fields * d
     extra += fields * (
         (18 + 8 * steps) * d * n + 16 * n * (1 + steps) + (24 + 16 * steps) * d
     )
@@ -175,13 +182,15 @@ def balance(
 
     causal uses a live directional and position map. pooled averages
     the map over positions, prior removes live probes, and constant
-    fixes the token gains at one. All four pay for the same gain array.
+    fixes the token gains at one. Locked fixes the widths at their training
+    allocation while allowing the same live token weighting. Every variant
+    pays for the gain array.
     Probes must be drawn from the prefix. Use the calibrated directional
     matrices, weights and references returned by bench.curvature.
     """
     if not all(isinstance(x, int) for x in (budget, max_products, sinks)):
         raise TypeError("expected integer budgets and sink count")
-    if policy not in ("causal", "prior", "pooled", "constant"):
+    if policy not in ("causal", "prior", "pooled", "constant", "locked"):
         raise ValueError("unknown balancing policy")
     if not (
         0 <= mix <= 1
@@ -191,6 +200,7 @@ def balance(
     ):
         raise ValueError("invalid control coefficient")
     live = policy != "prior"
+    locked = policy == "locked"
     if not pairs:
         raise ValueError("empty prefix")
     _, n, d = next(iter(pairs.values())).shape
@@ -236,7 +246,7 @@ def balance(
             ):
                 raise ValueError("expected a prefix query window")
             queries += probe.shape[0] * probe.shape[1]
-    if work(n, d, fields, queries, steps, []).products > max_products:
+    if work(n, d, fields, queries, steps, [], locked=locked).products > max_products:
         raise ValueError("controller exceeds product budget")
     for i, pair in pairs.items():
         probe = probes[i] if live else None
@@ -252,12 +262,23 @@ def balance(
             weights.append(maps[j])
     a = torch.stack([u[2].square() for u in features.values()])
     w = torch.stack(weights)
+    fixed_cost = None
+    if locked:
+        fixed_cost = torch.stack(
+            [fit[key]["energy"] * fit[key]["weight"] for key in features]
+        )
     result = solve(
-        a, w, planes, gains(n), reserve, 0 if policy == "constant" else steps
+        a,
+        w,
+        planes,
+        gains(n),
+        reserve,
+        0 if policy == "constant" else steps,
+        fixed_cost=fixed_cost,
     )
     levels = result.levels
     shapes = [(int((row == b).sum()), b) for row in levels for b in range(1, 7)]
-    charge = work(n, d, fields, queries, steps, shapes)
+    charge = work(n, d, fields, queries, steps, shapes, locked=locked)
     if charge.products > max_products:
         raise ValueError("encoding exceeds product budget")
     rows = {

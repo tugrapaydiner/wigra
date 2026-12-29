@@ -103,6 +103,9 @@ def resources(r, replica=False):
         )
         return
     n = 1024 if r["task"] == "text" else 2048
+    positions = 64 if r["task"] == "text" else 8 * 32
+    shared = 4 * (12 * 511 * 256 + positions * (12 * 256 + 3 * 512))
+    require(common == shared, "incorrect local or suffix storage")
     if dense:
         require(
             state == 3 * 2 * n * 512 * 2
@@ -119,7 +122,8 @@ def resources(r, replica=False):
         require(
             state <= 1200 * n
             and 0 < cost <= 16 * n * 512**2
-            and 0 < read <= 7 * n * 512**2,
+            and 0 < read <= 7 * n * 512**2
+            and r["comparisons"] <= r["transitions"] <= 15 * n * 512**2,
             "global cache budget",
         )
 

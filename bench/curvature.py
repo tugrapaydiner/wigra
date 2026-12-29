@@ -86,7 +86,7 @@ class Moments:
             self.query[i] = self.query.get(i, 0.0) + q.T @ q
         self.count += 1
 
-    def finish(self, projections, transform, slopes):
+    def finish(self, projections, transform, slopes, *, empirical=False):
         if self.count != COUNT:
             raise ValueError("incomplete calibration population")
         result = {}
@@ -99,14 +99,24 @@ class Moments:
             a, s = fit["analysis"], fit["synthesis"]
             energy = ((a.double().T @ cov) @ a.double()).diagonal()
             impact = fit["impact"]
-            response = slopes[key] ** 0.5 * float(f.diagonal().mean()) ** 0.5
+            power = 0.65 if empirical else 0.5
+            response = (
+                slopes[key] ** (1.0 - power) * float(f.diagonal().mean()) ** power
+            )
 
             def diagonal(m, frame=s):
                 r = frame.double()
                 return (r @ m @ r.T).diagonal().clamp_min(1e-9).float()
 
-            base = diagonal(0.9 * prior + 0.1 * torch.eye(512, dtype=torch.float64))
-            weight = response * (0.35 * diagonal(normalize(f)) + 0.65 * base)
+            if empirical:
+                base = diagonal(prior)
+                fraction = 0.5
+            else:
+                base = diagonal(0.9 * prior + 0.1 * torch.eye(512, dtype=torch.float64))
+                fraction = 0.35
+            weight = response * (
+                fraction * diagonal(normalize(f)) + (1.0 - fraction) * base
+            )
             reference = impact * diagonal(prior).clamp_min(0.01) if j == 0 else impact
             if (
                 not torch.all(torch.isfinite(weight) & (weight > 0))
@@ -124,7 +134,7 @@ class Moments:
         return result
 
 
-def fit(data, destination):
+def fit(data, destination, *, empirical=False):
     model, tok = load(data / BOLT)
     model.requires_grad_(False)
     transform = torch.load(data / "transform.pt", map_location="cpu", weights_only=True)
@@ -136,7 +146,7 @@ def fit(data, destination):
             prefix.global_kv.pairs, q, probe(model, prefix, ex.suffixes[0], index)
         )
         print("estimated", ex.unit, flush=True)
-    result = stats.finish(outputs(model), transform, slopes)
+    result = stats.finish(outputs(model), transform, slopes, empirical=empirical)
     with destination.open("xb") as out:
         torch.save(result, out)
 
@@ -146,6 +156,11 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument(
+        "--empirical",
+        action="store_true",
+        help="Use the empirical read metric without identity shrinkage",
+    )
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
-    fit(args.data, args.out)
+    fit(args.data, args.out, empirical=args.empirical)

@@ -7,6 +7,8 @@ fixed number of factor columns using those estimates.
 [Derivation and causal bounds](THEORY.md) · [NumPy reference](wigra/reference.py)
 · [Verify results](#verify-the-results) · [Looped decoding](#depth-experiment)
 · [Reproduce the experiments](#reproduction)
+· [C4 recurrence study](#prospective-rank-allocation-on-c4)
+· [C4 cache study](#c4-test-of-the-bolt-global-cache)
 
 The local spectral oracle measures the cost of a rank decision on the same
 incoming state. Its bound does not imply a recall or throughput advantage.
@@ -878,6 +880,123 @@ memory separately. This engineering threshold is a check on the
 measured host. Eight pairs provide limited precision for a latency
 claim. A joint success requires quality, replication and latency as well
 as both resource caps.
+
+### C4 test of the Bolt global cache
+
+We specified this comparison before scoring Bolt on C4. It uses the same
+two document samples as the recurrent study. The candidate `balanced`
+uses the [balanced encoder](#balance-rank-and-token-precision) with
+two gain updates, four exact sink positions and 90% of the plane budget
+reserved in equal shares. Its price uses the last eight prefix positions
+at all 56 global query heads, with weight 0.25 on the live estimate.
+The other 0.75 comes from the training metric. A [calibration option](THEORY.md#calibrating-a-directional-kl-forecast)
+combines the normalized empirical and prior matrices equally. We selected
+the metric by comparing the two calibration formulas at the same gain
+and rank settings. We used mean KL on eight WikiText-2 training windows with 1,024
+prefix tokens and 64 predictions, article indices 64–68 and 70–72.
+The fit itself uses the first 12 eligible training articles. All trellis
+direction methods in this test use the same fit.
+
+Use the Bolt transform and response fits from [Reproduction](#reproduction),
+both verified tokenizers and the C4 population. Run from the repository
+root, with a new output directory and a single CPU thread per quality run.
+
+```sh
+python -m bench.curvature "$DATA" "$DATA/empirical.pt" --empirical
+python -m bench.pairs "$DATA" "$DATA/pairs.pt"
+for task in text records; do
+  python -m bench.bolt_retention "$DATA" "$task" "$OUT/bolt-$task.csv"
+  python -m bench.bolt_retention "$DATA" "$task" "$OUT/replica-bolt-$task.csv" --replica
+done
+```
+
+The [runner](bench/bolt_retention.py) accepts the same half-open
+document ranges as the RWKV runner. It writes one score row per method
+and document. Companion `*.allocation.csv` files record the active rank,
+bit counts and gain summaries of all six key and value fields for each
+directional trellis method. Pass only the native score files to
+`read` and `analyze` as in the [RWKV example](#prospective-rank-allocation-on-c4),
+using `PLAN` from `bench.bolt_retention`.
+
+The dense BF16 prefix supplies both the source matrices and the
+reference predictions. The encoder sees the prefix alone. Quality runs
+may reuse the common suffix computations of the first four layers.
+All four use only sliding attention. Each document checks the dense
+logits against a fresh full forward pass with the stock cursor.
+`--stock` disables reuse and `--verify` compares both paths for every
+method. The local states and the growing suffix are exact and common
+to all methods. Only the global prefix is compressed.
+
+We require the following reductions in mean KL against 16 controls.
+All earlier methods are CPU adaptations for this checkpoint.
+
+| Required reduction | Controls | Comparison |
+| --- | --- | --- |
+| 5% | `kivi32`, `kivi64`, `turbo3sink` | Two group sizes for asymmetric INT2 and three-bit rotated scalars with exact leading rows |
+| 5% | `guarded`, `guardrate`, `shapequota` | Earlier directional allocation with live probes, prior-only allocation and token refinement with equal matrix budgets |
+| 5% | `seal`, `pairs`, `pairs3` | Three-bit SealKV and two DEFECT pair codecs with INT2 values |
+| 2% | `frozen`, `locked` | Training widths without gains or with live gain adjustment |
+| 0% | `prior`, `unscaled` | Unscaled trellis coding using write energy and the fitted price, without or with live probes |
+| 0% | `prior_bal`, `pooled`, `constant` | Same gain storage, respectively removing live probes, averaging token prices within directions or forcing unit gains |
+
+`locked` isolates reallocation of widths under the same storage layout.
+`prior_bal` isolates the live forecast while retaining adaptation to
+the current write. `constant` and `unscaled` distinguish changes in
+precision from the cost of the gain array. The pair settings use key
+rates 2.05 and 3 bits per scalar with value groups of 64 and 16,
+respectively. The first protects 32 leading and 40 recent tokens per
+1,024 tokens. The second protects four at each end per 1,024 tokens.
+These configurations remain fixed across tasks.
+
+**Budgets.** Write $n$ for prefix length and $d=512$. Each eligible
+method must fit $1200n$ bytes of global prefix state, $16nd^2$
+products for encoding and $7nd^2$ products for one reconstruction.
+A trellis encoder also gets at most $15nd^2$ path transitions and
+$15nd^2$ path comparisons. The [work bounds](THEORY.md#common-work-limits-for-the-bolt-comparison)
+count all shared sources once and include the live price computations.
+The bounds exclude common model work, attention on decoded arrays,
+offline calibration and temporary buffers. A single block reads the
+prefix once. A sequence of 16 separate calls pays for 16 reconstructions.
+Dense memory is a reference outside the cap.
+
+**Decisions.** Apply the [same six endpoints, margins and decision rules](#decision-rules-for-continuations-and-corrections)
+to the Bolt candidate, using 96 simultaneous contrasts and family
+error 0.025. As with RWKV, the joint target requires every quality
+endpoint, replication, timing and the resource checks to pass.
+Any excluded quality endpoint rules out the joint quality target.
+
+The [NumPy implementation](bench/balance_replica.py) repeats the first
+16 documents per task for `balanced`, `prior_bal` and `dense`. It uses the
+same checkpoint, tokenizer, calibration, synthetic rate curve and scorer.
+It recomputes the Jacobian prices, heap allocation, gain steps, Walsh
+transform, circular paths and packing. It always runs the full suffix.
+The replication gate uses the same three observed surpluses as for
+RWKV with `prior_bal` as the control. Both implementations must pass
+separately. This subset checks implementation dependence. It does
+not provide independent population evidence or external replication.
+
+On the same 32 native documents the [forecast audit](bench/forecast_audit.py)
+also writes `*.forecasts.csv`. It compares the five gain-storage variants
+under one common prefix metric. It then checks the actual attention
+errors on the later queries of the dense run. The [offline bound](THEORY.md#testing-a-prefix-price-on-later-attention-reads)
+allows an independent choice of key and value encoding at each of the
+three sources. Report the candidate, the full alternatives, the selections
+by forecast and realized distortion, and the hindsight minimum. These
+observations diagnose the mechanism and do not enter selection, inference
+or the timing gate.
+
+Measure service time with the [paired timing design](#replication-and-timing)
+and seed sequence `[6751927, 2, t]`. For both checkpoints the timed
+set per task consists of the candidate, dense memory and each distinct
+quality winner among the controls for that task's timing gate. For Bolt,
+include fresh dense prefill, probe or key collection, compression, cursor
+construction and the first 16 incremental suffix calls with full output
+projection. Use one text branch or all eight record branches in parallel,
+with no sharing across timed methods. Time separate requests with
+1,024 or 2,048 prefix tokens, respectively. Use the same 1.05 upper
+limit for the median paired ratio to each required control. Exclude
+fitting, loading, tokenization and shared plan construction. Report the
+common state, shared numerical tables and peak resident memory separately.
 
 ### Evaluation protocol
 
