@@ -11,4 +11,4 @@ dependencies = ["numpy>=1.26"]
 
 [tool.setuptools]
 packages = ["wigra", "wigra_trellis"]
-py-modules = ["wigra_affine"]
+py-modules = ["wigra_affine", "wigra_pairs"]

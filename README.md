@@ -560,6 +560,47 @@ lower bound](THEORY.md#trading-precision-between-tokens-and-directions)
 refer to the estimated distortion. Accuracy and service latency need
 separate measurements.
 
+### Quantizing rotary key pairs
+
+The [pair codec](wigra_pairs.py) adapts
+[DEFECT](https://arxiv.org/abs/2612.22714) to Bolt's three shared
+global sources. It quantizes normalized keys **before** rotary position
+embedding. Each pair uses a shared two-dimensional codebook with a
+width selected from 1, 2, 4 or 8 bits. The width depends on training
+query energy and key distortion. At read time the decoder applies the
+checkpoint's position transform at each original token index. It
+restores the protected BF16 tokens directly.
+
+Fit the [codebooks](bench/pairs.py) on the WikiText-2 training split.
+
+```sh
+python -m bench.pairs "$DATA" "$DATA/pairs.pt"
+```
+
+With the Bolt model and prompt from the trellis example, run
+
+```python
+from wigra_pairs import PairPlan, capture
+
+books = torch.load(root / "pairs.pt", weights_only=True)
+dense, _, keys = capture(model, example.prefix)
+n = dense.length
+plan = PairPlan(
+    books, n, budget=1200 * n, max_products=16 * n * 512**2,
+    key_bits=2.05, group=64, sinks=32, recent=40,
+)
+memory = plan.encode(model, dense.global_kv.pairs, keys)
+prompt = Prefix(n, dense.local, memory)
+print(memory.nbytes, plan.config_bytes, plan.products, plan.read_products)
+```
+
+The [allocation and byte accounting](THEORY.md#pair-codebooks-before-rotary-embedding)
+cover the shared sources once each, including INT2 values, FP8 group
+metadata and both uncompressed ends. Position ranges and key rates are
+adapted to the global prefix budget. The CPU implementation reconstructs
+the key and value arrays for attention. Comparisons here do not measure
+the paper's paged GPU implementation.
+
 ### Looped decoding on a shared prefix
 
 The [depth schedules](wigra/loop.py) follow the prelude, repeated core

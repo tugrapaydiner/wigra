@@ -2249,6 +2249,64 @@ protected share, first take the best upgrades up to each matrix's floor,
 then pool the remainder. This is exact for the proxy and the reserved
 metadata. It gives no guarantee for language-model KL.
 
+### Pair codebooks before rotary embedding
+
+The [DEFECT](https://arxiv.org/abs/2612.22714) control has three
+global sources with 512 key coordinates each. Coordinates $j$ and
+$j+256$ form one rotary pair. For each pair $i$ and candidate width
+$b\in\{1,2,4,8\}$ fit $2^b$ centers to 32,768 normalized keys taken
+before positional rotation. These are 16 training prefixes of length
+2,048. The [CPU fit](wigra_pairs.cpp) uses four seeded greedy k-means++
+starts and at most 100 full-batch Lloyd updates per start. Reassign
+empty clusters to the farthest samples. Stop when squared center
+motion is at most $10^{-8}$ times the sum of squared old center
+norms. Retain the smallest mean squared Euclidean error $e_{ib}$
+after reassignment.
+
+Let $q_i$ be the training mean of the squared query norm in that plane,
+summed over heads in every consuming layer. Each consumer contributes
+once, including those that reuse the last global source. A uniform
+relative angle between query and reconstruction error gives conditional
+squared dot-product error $\lVert q\rVert^2\lVert e\rVert^2/2$.
+Use $q_i e_{ib}/2$ as a separable price. This approximation ignores
+dependence between magnitudes, directional anisotropy and cross terms.
+It does not imply isotropic errors for any given prompt.
+
+With a key rate $r$ in bits per scalar, set $B=\operatorname{round}(1536r)$.
+The [width assignment](wigra_pairs.py) minimizes the sum of these prices
+subject to using exactly $B$ bits per compressed position. For the
+first $i$ pairs and $s$ bits the value is
+
+$$
+V_{i,s}=\min_{b\le s}\{V_{i-1,s-b}+q_i e_{ib}/2\}.
+$$
+
+Start with $V_{0,0}=0$ and all other entries infinite. Conditioning on
+the last width proves optimality by induction. A finite final entry
+yields a feasible plan by backtracking. Infeasible sums are rejected.
+With $P=768$ pairs the fit needs $O(4PB)$ work for allocation, $O(B)$
+value storage and $O(PB)$ one-byte decisions. This cost is shared across
+requests.
+
+For prompt length $n$, let $a$ be the total exact end positions,
+$m=n-a$ divisible by eight, $D=3\cdot512$ and $g$ the group size for
+values. Each scalar value uses two bits, and each group uses two
+`float8_e4m3fnuz` numbers for scale and minimum. Labels are determined
+before rounding the metadata. The retained payload in bytes is
+
+$$
+4Da + m B/8 + mD(1/4+2/g).
+$$
+
+Selected centers and their pair indices are shared, with
+$8\sum_i2^{b_i}+8P$ bytes. The plan charges
+$2m\sum_i2^{b_i}+6mD$ products for nearest-center encoding and value
+quantization, and $6mD$ for one reconstruction including the coordinate
+rotations. Center lookup, comparisons, trigonometric functions, integer
+packing and memory traffic have separate costs in elapsed time. The
+encoder needs temporary unrotated keys, released with the dense prompt
+after compression.
+
 ### Circular codes for feature directions
 
 The [trellis implementation](wigra_trellis) keeps the same definition of
