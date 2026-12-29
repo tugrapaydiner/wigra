@@ -567,6 +567,46 @@ python -m bench.bolt_eval "$DATA" "$DATA/bolt.csv" --split validation \
 Compare results by article and method. Numerical results can depend on CPU
 vector instructions and library versions.
 
+### C4 continuations and corrections
+
+The [population builder](bench/population.py) fixes two new evaluation
+samples from [English C4](https://huggingface.co/datasets/allenai/c4).
+Run it after fetching both tokenizers with the asset commands above.
+It downloads one validation shard and checks its digest, the selected
+token arrays and the complete model inputs, queries and labels.
+
+```sh
+python -m bench.population "$DATA" "$DATA/population.npz"
+python -m bench.population "$DATA" "$DATA/population.npz" --verify-only
+```
+
+The sampler visits documents in a fixed hash order. It takes at most
+one per site group, defined by the last two DNS labels. This can group
+unrelated sites under a shared suffix. A second hash assigns each group
+to a task. A document is excluded if at least one fifth of its distinct
+13-word sequences occur in the union of previously accepted windows,
+using the first 2,048 normalized words. The design targets long documents
+and cannot establish what either checkpoint saw during pretraining.
+
+* **Continuations** use 192 documents. RWKV-7 predicts 512 tokens from
+  a start token. Bolt reads a 1,024-token prompt and predicts 64 tokens
+  after the first suffix input. This omits the target predicted by the
+  last uncompressed prefill logit.
+* **Corrections** use 128 other documents. Each [schedule](bench/corrections.py)
+  writes 16 final values, eight of which replace earlier, different values.
+  One replacement and one unchanged key are queried per quartile of final
+  write order. Final labels are drawn independently with replacement. Each
+  document contributes four probes of each type, with no repeated key.
+  Bolt branches eight ways from one 2,048-token prefix. RWKV-7 starts
+  from 512 tokens and receives the correct earlier answers in sequence.
+  No record lies in the first 64 tokens or the last 512 (Bolt) or 96
+  (RWKV-7) tokens of a prefix.
+
+Comparisons pair methods within the same checkpoint and document.
+The two tokenizers and read schedules differ. Treat each document as
+one observation, including all its questions. These samples are separate
+from the experiments reported above.
+
 ### Evaluation protocol
 
 [The protocol](bench/protocol.json) specifies the primary comparisons,
