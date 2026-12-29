@@ -655,6 +655,43 @@ surcharges on the feasible plans. The solver uses SciPy. The independent
 certificate checks use NumPy and integer arithmetic. These are offline
 comparisons with access to the finite loss table.
 
+### How much can one shared value change the reads?
+
+Bolt reuses the same value across multiple attention readers. Allowing
+each reader to choose a different adversarial value can double the
+worst total squared read error. The [shared-value bound](THEORY.md#future-values-shared-across-attention-readers)
+accounts for that constraint. With at most as many appended tokens
+as value coordinates, the first upper bound is within a factor of
+$4/3$ of the worst case. A refinement returns an explicit gap and
+a feasible set of value directions.
+
+Continue the balanced encoder example. Replay the last eight
+post-rotation queries and keys as a hypothetical suffix. Give each
+new value a norm limit equal to the largest observed prefix norm.
+These choices use only the prefix. They describe a stress scenario,
+with no claim about future key positions or model outputs.
+
+```python
+import numpy as np
+from bench.shared_suffix import bound, causal_rows
+
+prefix = dense.global_kv.read(4).double().numpy()
+decoded = balanced.read(4).double().numpy()
+q = queries[4].double().numpy()
+keys = prefix[0, -len(q):]
+radius = np.linalg.norm(prefix[1], axis=1).max()
+a, b = causal_rows(q, prefix, decoded, keys, radius)
+risk = bound(a, b, sweeps=48)
+print(risk.lower, risk.upper, risk.grouped, risk.separate)
+print(np.square(a + b @ risk.witness).sum())
+```
+
+The final line reproduces the lower endpoint. For each source, form
+a menu of pairs `(integer_charge, risk)` and call
+[`allocate(menus, capacity)`](bench/shared_suffix.py) to minimize
+the upper endpoint under a common charge limit. This offline procedure
+requires generating the alternatives. It does not change the C4 protocol.
+
 ### Quantizing rotary key pairs
 
 The [pair codec](wigra_pairs.py) adapts

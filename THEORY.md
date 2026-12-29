@@ -3412,6 +3412,201 @@ third requires future queries as well. None is an eligible deployment
 method. All five caches are fixed before comparing them with future
 reads. The ranking against downstream KL and recall remains empirical.
 
+### Future values shared across attention readers
+
+How large could the read error be if we knew the queries and keys
+but could only bound the norms of appended values? The partition
+mass of the prefix matters even if compression preserves its
+normalized output. See He and Yu's [append-observational distortion](https://arxiv.org/html/2612.27765v1#S2),
+equations 6–7, for a worst-case read with a choice of suffix mass.
+Here we fix the mass and mask for each reader and require **one value
+per appended token** across all readers. This constraint can halve the
+worst-case sum of squared errors.
+
+For one source, take $R$ reads across positions and consumers on a
+single branch. Condition on common queries, appended keys and masks.
+Write $y_r,\hat y_r$ for prefix-only outputs and $\alpha_r,\hat\alpha_r$
+for prefix probabilities after appending. A hat means the prefix was
+decoded from the packet. Write $P_{ri}$ for the conditional attention
+probability within the suffix, zero on masked positions. It is the
+same for both prefixes. The unknown value at position $i$ is $M_i V_i$,
+where $M_i\ge 0$ is fixed and $\|V_i\|\le1$. With $m$ appended tokens
+and width $d$, the worst total squared change before projection is
+
+$$
+\begin{aligned}
+ A_r &= \hat\alpha_r\hat y_r-\alpha_r y_r, &
+ B_{ri} &= (\alpha_r-\hat\alpha_r)P_{ri}M_i, \\
+ F &= \max_{V\in\mathbb R^{m\times d},\ \|V_i\|\le 1}
+       \|A+BV\|_F^2 .
+\end{aligned}
+$$
+
+This follows by subtracting the two attention mixtures. All nonzero
+entries of each row of $B$ have the same sign. We can take every
+$V_i$ to be unit length by maximizing a convex function on one ball
+at a time. Define
+
+$$
+ C=\|A\|_F^2,\quad H=B^\top B,\quad G=B^\top A,\quad
+ S=\mathbf1^\top H\mathbf1,\quad T=\sum_i\|G_i\|.
+$$
+
+#### The price of ignoring sharing
+
+Let $I$ sum the separate worst cases for each read. Grouping the
+linear term by token gives a cheaper alternative to a joint search,
+
+$$
+ F \le U=C+S+2T
+ \le I=\sum_r\left(\|A_r\|+\sum_i|B_{ri}|\right)^2 \le 2F.
+$$
+
+Indeed $H$ is entrywise nonnegative, so
+$\langle V,HV\rangle\le S$ and $\langle G,V\rangle\le T$.
+Expanding $I$ and applying the triangle inequality to $G_i$ gives
+$U\le I$. Taking all $V_i$ equal gives
+$F\ge C+S+2\|\sum_i G_i\|$. This is exact for $m=1$, and
+$I\le2(C+S)$ proves the last inequality.
+
+**Sharp bounds for the grouped price.** In every dimension
+$U\le 3F/2$. If $d\ge m$, then $U\le4F/3$.
+To see the first claim, take unit rows $Y_i$ along $G_i$, arbitrary
+at zero. Write $P_*=\|BY\|_F^2$. We have
+$F\ge C+2T+P_*$ and $T^2\le CP_*$ by Cauchy–Schwarz.
+Adding this lower bound once to $C+S$ twice gives
+$3F\ge 2U+C-2T+P_*\ge2U$.
+
+For the stronger claim we need a way to realize an extra coordinate
+without increasing $d$. Suppose $W$ has rows in the unit ball and
+$s_i=\sqrt{1-\|W_i\|^2}$. Define
+
+$$
+ f(W)=C+2\langle W,G\rangle+\langle W,HW\rangle+s^\top Hs .
+$$
+
+For $d\ge m$, factor $[W,s]=LQ^\top$ by thin QR of its transpose,
+with $Q^\top Q=I_m$. Given the thin SVD $L^\top G=D\Sigma E^\top$,
+take $V=LDE^\top$. This preserves the row Gram matrix, including
+its unit diagonal. Also $\langle V,G\rangle=\mathrm{tr}(\Sigma)
+\ge\langle W,G\rangle$ since the first $d$ columns of $Q^\top$
+form a contraction. Thus $f(W)$ is achievable or improvable. The
+unit-row choices with $s=0$ already include an optimizer, proving
+$F=\max_W f(W)$.
+
+In particular $f(tY)=C+S+2tT-(S-P_*)t^2$ for $0\le t\le1$.
+At $t=1/2$ this is $3U/4+\|A-BY\|_F^2/4$. The
+[implementation](bench/shared_suffix.py) maximizes the quadratic
+on the interval and can stop here with a feasible witness.
+
+#### Examples attaining the constants
+
+Take two terminal reads $q_\pm=(1,\pm1)$ with unit suffix radii.
+Use one prefix key $(\log Z,0)$ and replace its second coordinate
+by $\log((1/2+\delta)/(1/2-\delta))$, where $0<\delta\le1/4$ and
+$Z$ is the common suffix partition sum. The prefix probabilities
+change from $1/2$ to $1/2\pm\delta$. Set the decoded prefix value
+to zero. Let $e$ be any unit value direction.
+
+* With one zero suffix key and original prefix value $2\delta e$,
+  the two offsets are equal and the two coefficients opposite.
+  Then $I=8\delta^2$ and $F=U=4\delta^2$.
+* With two suffix keys $(0,\pm a)$ choose $a$ so that
+  $\operatorname{sigmoid}(2a)=(1+1/\sqrt3)/2$. Set the original
+  prefix value to $2\delta e/\sqrt3$. Now $C=2\delta^2/3$,
+  $H_{11}=H_{22}=C$, $H_{12}=C/2$, and
+  $G_1=-G_2=-Ce/2$. Thus $U=6C$. For unit rows and
+  $t=\|V_1-V_2\|/2$, the loss divided by $C$ is at most
+  $4+2t-2t^2$, with equality when $V_2-V_1=2te$.
+  In width at least two, $t=1/2$ gives $F=9C/2$. In width one,
+  $t$ can only be zero or one and $F=4C$.
+
+The second example also shows the cost of **selecting** by $U$.
+Offer a second packet at equal charge that leaves the key unchanged
+and subtracts $(2\sqrt2\delta-\epsilon)e$ from the original value.
+Its exact risk and grouped price both approach $4\delta^2=6C$
+from below as $\epsilon$ decreases to zero. Minimizing $U$ selects
+this packet for small positive $\epsilon$. Its loss approaches
+$4/3$ or $3/2$ times the better packet's loss.
+
+#### Refinement and a computable gap
+
+For $d\ge m$ we can tighten both sides monotonically by keeping the
+best bounds seen. For positive $z$ and
+$\lambda_i\ge(Hz)_i/z_i$, let $K=\operatorname{diag}(\lambda)-H$.
+At equality,
+
+$$
+ x^\top Kx=\sum_{i<j}H_{ij}z_i z_j(x_i/z_i-x_j/z_j)^2\ge 0 .
+$$
+
+Increasing any diagonal preserves this property. Substituting
+$H=\operatorname{diag}(\lambda)-K$ in $f$ gives
+
+$$
+ f(W)=C+\sum_i\lambda_i+2\langle W,G\rangle-\langle W,KW\rangle
+       -s^\top Ks.
+$$
+
+Dropping the last term produces a concave upper bound. Its infimum
+over positive $z$ with the equality choice recovers $f$ by taking
+$z=s+\epsilon\mathbf1$ and letting $\epsilon$ decrease to zero
+in the edge sum. Hence $f$ is concave. The tangent of this upper
+bound at any $W$, maximized row by row on the balls, gives
+
+$$
+ F\le C+\sum_i\lambda_i+\langle W,KW\rangle
+       +2\sum_i\|G_i-(KW)_i\|.
+$$
+
+To make the updates well defined, maximize $f(W)+2\mu\sum_i s_i$
+for $\mu>0$. This objective is strictly concave. In cyclic order set
+$(W_i,s_i)$ to the unit vector along
+
+$$
+ \left(G_i+\sum_{j\ne i}H_{ij}W_j,\quad
+       \mu+\sum_{j\ne i}H_{ij}s_j\right).
+$$
+
+The diagonal contributes a constant. Each update is the unique
+coordinate maximum and has $s_i$ bounded away from zero because the
+first component is bounded and the last is at least $\mu$. The
+objective increases to a finite limit. Continuity of a sweep and
+strict increase for any changed row make every limit point a fixed
+point. It is interior and stationary, so strict concavity yields
+convergence to the unique maximum. At this point
+$\lambda_i=((Hs)_i+\mu)/s_i$ gives $KW=G$, $Ks=\mu\mathbf1$.
+The displayed upper bound then exceeds $f(W)$ by at most $\mu m$.
+The solver uses $\mu=\mathrm{rtol}\,U/(4m)$ for positive $U$.
+A finite sweep limit need not reach that tolerance. Use the returned
+gap. All bounds are in real arithmetic. The code uses binary64
+without directed rounding.
+
+After forming $A,B$, $k$ sweeps and one final witness cost
+$O(Rmd+Rm^2+(k+1)m^2d)$ arithmetic for $d\ge m$.
+The refinement needs $O(m^2+md)$ space beyond the coefficients
+and read arrays. The grouped price alone needs $O(Rmd)$ work.
+
+#### From a source price to a plan
+
+For fixed queries and keys, suppose each source has its own unknown
+values and the losses add before projection. A deterministic plan's
+worst loss is then the sum of the source maxima. Run the preceding
+plane-count dynamic program twice, minimizing the lower endpoints
+and the upper endpoints separately. If the minima are $l,u$,
+the plan selected by upper endpoints has worst loss in $[l,u]$
+and the optimal worst loss is also in this interval. Evaluating
+the upper endpoints on an optimal plan proves $u\le4F_{\rm opt}/3$
+if every $d\ge m$, and $u\le3F_{\rm opt}/2$ in general.
+The program compares exact sums of the supplied binary64 endpoints.
+
+A replay scenario built from the prefix can be priced at write time.
+Using realized future queries or keys instead gives a hindsight bound.
+Neither case models feedback into subsequent queries, restrictions
+coupling generated keys to values, or errors after the output projection.
+Generating and pricing the menu costs extra work. This calculation
+is an offline comparison and is outside the timed codec budgets.
+
 ### A hidden read and the limits of separate prices
 
 A poor read after an apparently economical write can have two distinct
